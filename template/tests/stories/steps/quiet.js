@@ -22,7 +22,9 @@ function run(world, args, { tty = false, env = {} } = {}) {
   return world.out;
 }
 function fixtures(world, tags) {
-  const r = spawnSync(path.join(ROOT, 'node_modules', '.bin', 'cucumber-js'), ['-c', 'tests/fixtures/quiet/cucumber.js', '--tags', tags],
+  // a local npm install, or the copy on PATH (the Docker image keeps its packages in /opt/app)
+  const local = path.join(ROOT, 'node_modules', '.bin', 'cucumber-js');
+  const r = spawnSync(fs.existsSync(local) ? local : 'cucumber-js', ['-c', 'tests/fixtures/quiet/cucumber.js', '--tags', tags],
     { cwd: ROOT, env: { ...process.env, TEST_QUIET: '1', TEST_STAGE: 'Checks' }, encoding: 'utf8', timeout: 50000 });
   world.out = plain(r.stdout + r.stderr); world.code = r.status; world.lines = world.out.split('\n').filter(l => l.trim());
 }

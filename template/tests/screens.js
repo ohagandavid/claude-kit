@@ -30,7 +30,10 @@ const dirs = (o = {}) => {
 };
 const baselineFile = (name, browser, o) => path.join(dirs(o).baselines, browser, `${name}.png`);
 let pixelmatch = null; // an ES module; loaded on first use
-const loadPixelmatch = async () => pixelmatch || (pixelmatch = (await import('pixelmatch')).default);
+// import() ignores NODE_PATH (where the Docker image keeps the packages), so find the file the
+// way require() does and import it by path
+const loadPixelmatch = async () => pixelmatch ||
+  (pixelmatch = (await import(require('url').pathToFileURL(require.resolve('pixelmatch')).href)).default);
 
 // Copies a w x h area at (x, y) of picture src into picture dst at (dx, dy).
 function blit(src, x, y, w, h, dst, dx, dy) {
