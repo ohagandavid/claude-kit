@@ -1,0 +1,4 @@
+# The image (.devcontainer/Dockerfile) needs only the npm manifests from the repo.
+*
+!package.json
+!package-lock.json

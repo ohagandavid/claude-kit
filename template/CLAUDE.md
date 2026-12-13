@@ -1,0 +1,107 @@
+# __PROJECT__: working rules for Claude
+
+Several Claude sessions may work on this repo at the same time, locally or in the cloud.
+Every request follows the same workflow so they never collide and the owner always gets
+the same kind of result.
+
+## 0. The request workflow
+
+1. **Branch.** Every request gets its own branch from `main` (and, locally, its own
+   worktree; see section 1). Name it after the request: `git worktree add
+   ../__project__-<task> -b <task> main`.
+2. **Story first.** Before any code, write the request as a Gherkin story in
+   `tests/stories/<task>.feature` (or a screen in `tests/stories/screens.feature`), in the
+   words a user would use. Show it to the owner and **wait for their OK**. Commit it on
+   the branch as "Story: <name> (awaiting approval)". The `/story-first` skill does this.
+3. **Implement** until the story and everything else passes: `./docker-test.sh --story
+   <regex>` while working, `./docker-test.sh --quick` after each change.
+4. **Full run.** `./docker-test.sh` (no options) must exit 0 before you hand anything back.
+5. **Design doc.** Regenerate it (section 4) so it matches the build; the owner prefers
+   OpenDocument (`.odt`) over Word or PDF.
+6. **Merge to `main` locally**, re-run the full tests there.
+7. **Publish an artifact** of the app in claude.ai for the owner to try (leave out the
+   files listed in section 5).
+8. **Push only after the owner says so.** Pushing `main` may deploy (GitHub Pages).
+   The `/ship-it` skill does steps 4 to 7.
+
+## 1. One task = one git worktree + branch
+
+- Start each task in its own worktree beside the main checkout, on a new branch from
+  `main` (or the EnterWorktree tool / `claude --worktree`), then work only inside it.
+  In a cloud session the container is already private to the task: a branch is enough.
+- Never edit files in another worktree or in the main checkout itself unless asked:
+  another session may own it. `git worktree list` shows what exists.
+- Never use bare `git stash` / `git stash pop`: the stash is shared between worktrees.
+  Set work aside with a WIP commit instead.
+- To hand unpushed work to another session, write a bundle:
+  `git bundle create <shared-folder>/<task>.bundle origin/main..<task>`.
+
+## 2. Test in Docker, not on the host
+
+- Run tests with `./docker-test.sh` (same options as `run-tests.sh`: `--quick`,
+  `--shots`, `--only a,b`, `--story <regex>`, `--accept a,b|all`). It builds the image from
+  `.devcontainer/Dockerfile` on first use and mounts only the current worktree, with no
+  network, so parallel worktrees can test at once.
+- `--quick` after each change (`--story <regex>` while working on one story); the full run
+  before every commit you hand back. Exit code 0 = all passed.
+- **Save tokens on output.** A run you start is quiet (one line of totals per stage, and the
+  full details of anything that failed); don't add `--verbose` unless a failure needs it.
+  Every check is still in `tests/out/` (`unit.log`, `stories.html`).
+- **Save tokens on pictures.** Screens are compared with approved baselines
+  (`../__project__-baselines/<browser>/`, shared by all worktrees, outside the repo). An
+  unchanged screen needs no look. For a changed one, open only `tests/out/diffs/<name>.png`
+  (the changed area, baseline first, changes in red); if the change is meant,
+  `./docker-test.sh --accept <name>`. Look once at a new screen, then accept it. When many
+  screens change at once (a shared look such as a font or background), open one or two
+  diffs and judge the rest from the `change` share and box in `tests/out/<name>.json`.
+  Never open all the screenshots to make a first set of baselines: accept them with
+  `--accept all` after one or two spot checks.
+- The canvas in every jsdom story notes drawing slips (NaN or Infinity numbers, negative
+  radii, text reading "undefined"), and the story fails naming the call, so a drawing bug
+  shows up as one line of text rather than a picture to inspect.
+- **No Docker image possible?** (cloud sessions often can't reach Debian's mirrors.) Run
+  on the host instead: `npm ci`, then `SCREEN_BROWSER=chromium
+  CHROMIUM_PATH=/opt/pw-browsers/chromium ./run-tests.sh`. Say in your reply that you did.
+  Chromium keeps its own baselines, separate from Docker's Firefox ones.
+- New feature → new story in `tests/stories/*.feature` (see `tests/README.md`).
+- If a tool is missing from the container, add it to `.devcontainer/Dockerfile`, and an
+  npm package to `package.json` with `package-lock.json` (the image tag follows those
+  files' hash, so it rebuilds automatically).
+
+## 3. Commit on the branch; ask before anything leaves the machine
+
+- Commit finished, tested work on the task branch. Commit only your own task's files.
+- Do not push, and do not merge into `main`, unless the owner asks. When asked to merge:
+  merge the branch into `main`, re-run `./docker-test.sh` there, then remove the worktree
+  (`git worktree remove`) and delete the branch.
+- If a hook insists on a particular commit identity (cloud sessions sign commits as
+  Claude), set it repo-locally with `git config user.name/user.email`, never globally.
+
+## 4. The design document
+
+- `docs/design.md` is the source: plain Markdown (headings, paragraphs, `-` bullets,
+  `|` tables, `![caption](tests/out/<screen>.png)` pictures, `**bold**`, `*italic*`,
+  `` `code` ``). Keep it describing what the build actually does, in present tense.
+- `{{name}}` placeholders are filled in at build time: `{{date}}`, `{{unitTests}}`,
+  `{{stories}}`, `{{screens}}`, plus anything `docs/design-data.js` exports (it may load
+  the app through `tests/harness.js` and read its real data, so numbers never go stale).
+- Build: `./docker-test.sh node docs/make-design-doc.js` after a full run (it embeds the
+  screenshots and refuses any whose screen story failed). It writes
+  `docs/<Project-Name>-design.fodt`, and an `.odt` when LibreOffice (`soffice`) is present;
+  otherwise convert on the host:
+  `soffice --headless --convert-to odt --outdir docs docs/*-design.fodt`.
+
+## 5. Publishing the app as an artifact
+
+- Publish only what the app needs to run. Leave out `tests/`, `docs/`, `.devcontainer/`,
+  `.claude/`, `docker-test.sh`, `run-tests.sh`, `cucumber.js`, `package*.json`, and
+  `CLAUDE.md`.
+- Republish the existing artifact (its link is in project memory) rather than creating a
+  new one, unless the owner wants a separate copy to compare.
+
+## 6. Style
+
+- Plain HTML/CSS/JS with no build step unless the owner chooses otherwise.
+- Comments say why, in full sentences. Player- or user-facing text gets the same care as
+  code: no "undefined", "NaN" or "[object Object]" may ever reach the screen (the screen
+  stories check this).

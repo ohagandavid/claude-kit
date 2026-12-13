@@ -1,0 +1,4 @@
+body { margin: 0; background: #111318; color: #e4e6ee; font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+button { font: inherit; padding: .4rem 1.2rem; border-radius: .4rem; border: 1px solid #6a7cff; background: #252a4a; color: inherit; cursor: pointer; }
+canvas { display: block; margin-top: 1.5rem; width: 100%; border-radius: .4rem; background: #1a1d29; }
