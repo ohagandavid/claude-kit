@@ -13,7 +13,8 @@ const harness = require('../../harness');
 const screens = require('../../screens');
 
 const STORY_JS = 'tests/stories/page/story.js';
-const OUT = path.join(harness.ROOT, 'tests', 'out');
+const OUT = process.env.SHOTS_OUT || path.join(harness.ROOT, 'tests', 'out'); // run-tests.sh: tests/out/<browser> for a second browser
+const LABEL = process.env.SHOTS_LABEL || 'tests/out';
 const SEED = () => +process.env.TEST_SEED || 1;
 setDefaultTimeout(60 * 1000);
 
@@ -32,7 +33,9 @@ let browser = null; // one browser per worker process, a fresh context per scena
 class BrowserEngine {
   constructor(kind) { this.kind = kind; }
   get name() { return 'browser'; }
-  get browser() { return this.kind; }
+  // names the baselines' folder: a Chrome that is not Playwright's own (CHROMIUM_PATH) draws a
+  // little differently, so it keeps its own baselines, apart from the Docker image's Chromium
+  get browser() { return this.kind === 'chromium' && process.env.CHROMIUM_PATH ? 'chromium-host' : this.kind; }
   async open({ width, height }) {
     this.errors = []; this.slips = []; // a real browser draws for real; its own errors stand in for slips
     if (!browser) {
@@ -124,7 +127,7 @@ After(async function ({ pickle, result }) {
   } finally { await e.close(); }
   if (e.slips.length) throw new Error(`The canvas was asked to draw ${e.slips.length} slip(s):\n  ${e.slips.slice(0, 5).join('\n  ')}`);
   if (e.errors.length) throw new Error(`The app logged ${e.errors.length} error(s):\n  ${e.errors.slice(0, 5).join('\n  ')}`);
-  if (blank) throw new Error(`tests/out/${this.shot}.png ${blank}`);
+  if (blank) throw new Error(`${LABEL}/${this.shot}.png ${blank}`);
   if (change && change.status === 'changed') throw new Error(`The ${this.shot} screen ${change.message}`);
   if (change && change.status === 'new') this.log(change.message);
 });

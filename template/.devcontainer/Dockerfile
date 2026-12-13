@@ -1,6 +1,6 @@
 # __PROJECT__ test/dev image: Debian 13 with its own Node, the test libraries pinned in
-# package-lock.json (Cucumber, jsdom, Playwright) and Playwright's build of Firefox for the
-# screen tests. Build context is the repo root (see .dockerignore): docker-test.sh and
+# package-lock.json (Cucumber, jsdom, Playwright) and Playwright's builds of Firefox and
+# Chromium (its headless shell) for the screen tests. Build context is the repo root (see .dockerignore): docker-test.sh and
 # devcontainer.json both build it.
 
 # npm runs in a throwaway stage, so the image itself carries none of Debian's npm packages.
@@ -21,6 +21,6 @@ RUN apt-get update \
 ENV HOME=/tmp LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     NODE_PATH=/opt/app/node_modules PATH=/opt/app/node_modules/.bin:$PATH
 COPY --from=deps /opt/app /opt/app
-RUN playwright install --with-deps firefox \
+RUN playwright install --with-deps --only-shell firefox chromium \
  && rm -rf /var/lib/apt/lists/* /tmp/* /tmp/.[!.]*
 WORKDIR /work

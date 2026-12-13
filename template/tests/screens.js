@@ -2,7 +2,7 @@
 // Approved baselines for the screens, so a run says which pictures changed and nobody has to
 // look at the ones that didn't.
 //
-// Each screen's photograph (tests/out/<name>.png) is compared with its approved baseline,
+// Each screen's photograph (tests/out/<name>.png; a second browser's in tests/out/<browser>/) is compared with its approved baseline,
 // <baselines>/<browser>/<name>.png, using pixelmatch:
 //   same     no more than TOLERANCE pixels differ: nothing to look at
 //   changed  the screen fails; tests/out/diffs/<name>.png shows only the area that changed,
@@ -26,7 +26,9 @@ const PAD = 24; // pixels of context around the changed area in a diff picture
 const dirs = (o = {}) => {
   const out = o.out || process.env.SHOTS_OUT || path.join(ROOT, 'tests', 'out');
   const baselines = o.baselines || process.env.BASELINES || path.join(ROOT, '..', '__project__-baselines');
-  return { out, baselines, diffs: path.join(out, 'diffs') };
+  // how messages name the out folder: tests/out, or tests/out/chromium for a second browser
+  const label = o.label || process.env.SHOTS_LABEL || 'tests/out';
+  return { out, baselines, label, diffs: path.join(out, 'diffs') };
 };
 const baselineFile = (name, browser, o) => path.join(dirs(o).baselines, browser, `${name}.png`);
 let pixelmatch = null; // an ES module; loaded on first use
@@ -47,7 +49,7 @@ function blit(src, x, y, w, h, dst, dx, dy) {
 async function compare(name, png, browser, o) {
   const d = dirs(o), file = baselineFile(name, browser, o), diffFile = path.join(d.diffs, `${name}.png`);
   fs.rmSync(diffFile, { force: true });
-  if (!fs.existsSync(file)) return { status: 'new', message: `new screen: no ${browser} baseline yet; look at tests/out/${name}.png once, then accept it with --accept ${name}` };
+  if (!fs.existsSync(file)) return { status: 'new', message: `new screen: no ${browser} baseline yet; look at ${d.label}/${name}.png once, then accept it with --accept ${name}` };
   const a = PNG.sync.read(fs.readFileSync(file)), b = PNG.sync.read(png), w = b.width, h = b.height;
   let pixels, box;
   const mask = new PNG({ width: w, height: h });
@@ -79,7 +81,7 @@ async function compare(name, png, browser, o) {
   return {
     status: 'changed', pixels, share, box, diff: diffFile,
     message: `changed from its ${browser} baseline: ${pct}% of its pixels (${pixels}), in a ${box.w}x${box.h} area at ${box.x},${box.y}; ` +
-      `see tests/out/diffs/${name}.png (baseline ${side ? 'left' : 'above'}, now ${side ? 'right' : 'below'}, changes in red). If the change is meant, accept it with --accept ${name}`
+      `see ${d.label}/diffs/${name}.png (baseline ${side ? 'left' : 'above'}, now ${side ? 'right' : 'below'}, changes in red). If the change is meant, accept it with --accept ${name}`
   };
 }
 
@@ -134,7 +136,8 @@ if (require.main === module) {
   const [cmd, arg] = process.argv.slice(2);
   if (cmd === 'sheet') process.stdout.write(sheet() + '\n');
   else if (cmd === 'accept' && arg) {
-    try { const done = accept(arg === 'all' ? 'all' : arg.split(',')); console.log(`accepted ${done.length} baseline(s): ${done.join(', ') || 'none'} (in ${dirs().baselines})`); }
+    try { const done = accept(arg === 'all' ? 'all' : arg.split(',')); const kinds = [...new Set(done.map(n => JSON.parse(fs.readFileSync(path.join(dirs().out, `${n}.json`), 'utf8')).browser))];
+      console.log(`accepted ${done.length} ${kinds.length ? kinds.join('/') + ' ' : ''}baseline(s): ${done.join(', ') || 'none'} (in ${dirs().baselines})`); }
     catch (e) { console.error(e.message); process.exit(1); }
   } else { console.error('usage: node tests/screens.js accept <name,name|all> | sheet'); process.exit(2); }
 }

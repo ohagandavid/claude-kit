@@ -10,7 +10,8 @@ Run this when the story for the current branch is approved and implemented.
 1. **Full run** on the task branch: `./docker-test.sh` must exit 0. If Docker can't
    build here, use the host fallback in `CLAUDE.md` section 2 and say so. Fix failures,
    re-running only what failed, then the full run once more. For screens the run reports
-   as changed, open only `tests/out/diffs/<name>.png`; accept intended changes with
+   as changed, open only `tests/out/diffs/<name>.png` (Chromium's, in `tests/out/chromium/diffs/`,
+   only when Chromium alone changed); accept intended changes with
    `--accept <name>` (and new screens after one look) so the next run is clean.
 2. **Design doc**: update `docs/design.md` for what changed (new sections, tables,
    pictures from `tests/out/`), then `./docker-test.sh node docs/make-design-doc.js`.

@@ -41,7 +41,9 @@ the same kind of result.
 - Run tests with `./docker-test.sh` (same options as `run-tests.sh`: `--quick`,
   `--shots`, `--only a,b`, `--story <regex>`, `--accept a,b|all`). It builds the image from
   `.devcontainer/Dockerfile` on first use and mounts only the current worktree, with no
-  network, so parallel worktrees can test at once.
+  network, so parallel worktrees can test at once. It photographs the screens in both
+  Firefox (`tests/out/`) and Chromium (`tests/out/chromium/`); `SCREEN_BROWSER=firefox
+  ./docker-test.sh ...` for just one while iterating on a look.
 - `--quick` after each change (`--story <regex>` while working on one story); the full run
   before every commit you hand back. Exit code 0 = all passed.
 - **Save tokens on output.** A run you start is quiet (one line of totals per stage, and the
@@ -51,7 +53,9 @@ the same kind of result.
   (`../__project__-baselines/<browser>/`, shared by all worktrees, outside the repo). An
   unchanged screen needs no look. For a changed one, open only `tests/out/diffs/<name>.png`
   (the changed area, baseline first, changes in red); if the change is meant,
-  `./docker-test.sh --accept <name>`. Look once at a new screen, then accept it. When many
+  `./docker-test.sh --accept <name>` (accepts it in each browser). When a screen changed in
+  both browsers, open only Firefox's diff; open `tests/out/chromium/diffs/<name>.png` only
+  when Chromium alone changed. Look once at a new screen, then accept it. When many
   screens change at once (a shared look such as a font or background), open one or two
   diffs and judge the rest from the `change` share and box in `tests/out/<name>.json`.
   Never open all the screenshots to make a first set of baselines: accept them with
@@ -61,8 +65,9 @@ the same kind of result.
   shows up as one line of text rather than a picture to inspect.
 - **No Docker image possible?** (cloud sessions often can't reach Debian's mirrors.) Run
   on the host instead: `npm ci`, then `SCREEN_BROWSER=chromium
-  CHROMIUM_PATH=/opt/pw-browsers/chromium ./run-tests.sh`. Say in your reply that you did.
-  Chromium keeps its own baselines, separate from Docker's Firefox ones.
+  CHROMIUM_PATH=/opt/pw-browsers/chromium ./run-tests.sh` (`/usr/bin/chromium` is found
+  without `CHROMIUM_PATH`). Say in your reply that you did. A Chrome that isn't
+  Playwright's own keeps its baselines in `chromium-host/`, apart from Docker's.
 - New feature → new story in `tests/stories/*.feature` (see `tests/README.md`).
 - If a tool is missing from the container, add it to `.devcontainer/Dockerfile`, and an
   npm package to `package.json` with `package-lock.json` (the image tag follows those

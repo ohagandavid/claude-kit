@@ -32,9 +32,9 @@ replace it story first.
 | `.claude/settings.json` | Lets Claude run the tests, node and everyday git without asking; asks before `git push`, `reset --hard` and `branch -D`; blocks bare `git stash` and force-pushes |
 | `.claude/skills/story-first/` | `/story-first`: make the branch, write the story, commit it, stop for approval |
 | `.claude/skills/ship-it/` | `/ship-it`: full run, design doc, merge to main locally, publish the artifact, ask before pushing |
-| `.devcontainer/` | Debian 13 + Node + pinned Cucumber/jsdom/Playwright + Firefox; also opens as a VS Code dev container |
-| `docker-test.sh` | Runs the tests in that image, network off, mounting only the current worktree (parallel worktrees can test at once); the image tag follows the Dockerfile and lockfile |
-| `run-tests.sh` | Syntax check, unit tests, stories, screens and a contact sheet; `--quick`, `--shots`, `--only`, `--story`, `--accept`. Quiet (failures and totals only) when Claude runs it, `--verbose` to see every check. `SCREEN_BROWSER=chromium CHROMIUM_PATH=...` uses an installed Chrome (cloud sessions) |
+| `.devcontainer/` | Debian 13 + Node + pinned Cucumber/jsdom/Playwright + Firefox and Chromium (headless shell); also opens as a VS Code dev container |
+| `docker-test.sh` | Runs the tests in that image, screens in both Firefox and Chromium (`SCREEN_BROWSER=firefox` for one), network off, mounting only the current worktree (parallel worktrees can test at once); the image tag follows the Dockerfile and lockfile |
+| `run-tests.sh` | Syntax check, unit tests, stories, screens and a contact sheet; `--quick`, `--shots`, `--only`, `--story`, `--accept`. Quiet (failures and totals only) when Claude runs it, `--verbose` to see every check. `SCREEN_BROWSER=chromium` (or a list, `"firefox chromium"`) picks the browsers; without Playwright's Chromium it uses `CHROMIUM_PATH` or `/usr/bin/chromium` (cloud sessions, the host) |
 | `tests/screens.js` | Screen baselines with pixelmatch: an unchanged screen passes unseen, a changed one fails with a small cropped before/after diff, `--accept <name|all>` approves. Baselines live outside the repo in `../<slug>-baselines/<browser>/` |
 | `cucumber.js`, `tests/` | The story system: `harness.js` loads `index.html` into jsdom with a seeded `Math.random` and a frozen clock; `world.js` runs each scenario in jsdom or a headless browser; the jsdom canvas notes drawing slips (NaN, Infinity, negative radii, "undefined" text) and fails the story; `page/story.js` has click/press/type/frames helpers; `params.js` the shared words; `formatter.js` one line per scenario; `tests/README.md` explains it all |
 | `docs/design.md` → `docs/make-design-doc.js` | Markdown design doc with `{{placeholders}}` (test counts, date, and live values from `docs/design-data.js`) and screenshots, turned into a styled `.odt` (via `soffice`) |
@@ -46,8 +46,10 @@ replace it story first.
 - A browser app in plain HTML/JS with no build step, served from `index.html`. For another
   kind of project keep `CLAUDE.md`, `.claude/`, the Docker pattern and the doc generator,
   and swap the harness for one that drives your app.
-- Screens default to Firefox in Docker. Cloud sessions usually can't build the image
-  (Debian's mirrors are blocked) or download Firefox, so `CLAUDE.md` tells Claude to run on
-  the host with the preinstalled Chromium instead and to say it did.
+- Screens are photographed in Firefox and Chromium in Docker (the owner's machines), each
+  against its own baselines; the second browser's results are in `tests/out/chromium/`.
+  Cloud sessions usually can't build the image (Debian's mirrors are blocked) or download
+  Firefox, so `CLAUDE.md` tells Claude to run on the host with the preinstalled Chromium
+  instead and to say it did.
 - Commit identity is left to the environment. Cloud sessions require commits signed as
   Claude, which `CLAUDE.md` says to set repo-locally.

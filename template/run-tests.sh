@@ -14,8 +14,11 @@
 # TEST_OUT=<dir> writes the logs and reports there instead of tests/out (not the screens).
 # Screens are compared with approved baselines in ../__project__-baselines/<browser>/ (BASELINES=<dir>
 # to move them): an unchanged screen passes unseen, a changed one fails with a cropped diff picture.
-# Screens use Playwright's Firefox; SCREEN_BROWSER=chromium (and CHROMIUM_PATH=/path/to/chrome
-# when Playwright's own build is missing) uses Chromium instead, e.g. in a cloud session.
+# Screens use Playwright's Firefox; SCREEN_BROWSER=chromium uses Chromium instead, and a list
+# ("firefox chromium", the default in ./docker-test.sh) photographs in each: the first browser's
+# screens land in tests/out/, every other's in tests/out/<browser>/, each with its own baselines.
+# Chromium is Playwright's own build or, when that is missing, CHROMIUM_PATH=/path/to/chrome or
+# /usr/bin/chromium (a cloud session, or the host), whose baselines are kept as chromium-host.
 # Results: tests/out/ (unit.log, stories.html, screens.html, <screen>.png and .json, diffs/<screen>.png
 # for screens that changed from their baselines, index.html contact sheet). Exit code 0 = all passed.
 set -u
@@ -25,9 +28,17 @@ QUICK=0 SHOTS_ONLY=0 ONLY="" STORY="" ACCEPT=""
 QUIET=1; [ -t 1 ] && QUIET=0
 while [ $# -gt 0 ]; do case $1 in
   --quick) QUICK=1 ;; --shots) SHOTS_ONLY=1 ;; --only) ONLY=$2; shift ;; --story) STORY=$2; shift ;; --accept) ACCEPT=$2; shift ;; --quiet) QUIET=1 ;; --verbose) QUIET=0 ;;
-  -h|--help) sed -n '2,24p' "$0"; exit 0 ;; *) echo "unknown option $1"; exit 2 ;; esac; shift; done
+  -h|--help) sed -n '2,27p' "$0"; exit 0 ;; *) echo "unknown option $1"; exit 2 ;; esac; shift; done
 [ -n "$ONLY" ] && SHOTS_ONLY=1
-[ -n "$ACCEPT" ] && exec node tests/screens.js accept "$ACCEPT"
+if [ -n "$ACCEPT" ]; then
+  # the first browser's photographs are in tests/out/, any other browser's in tests/out/<browser>/
+  rc=0
+  for d in "$OUT" "$OUT"/firefox "$OUT"/chromium "$OUT"/webkit; do
+    [ "$d" = "$OUT" ] || [ -d "$d" ] || continue
+    SHOTS_OUT=$d node tests/screens.js accept "$ACCEPT" || rc=1
+  done
+  exit $rc
+fi
 mkdir -p "$OUT"
 B=$'\e[1m' G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' N=$'\e[0m'
 [ -t 1 ] || { B= G= R= Y= N=; }
@@ -73,27 +84,43 @@ if [ $SHOTS_ONLY = 0 ]; then
 fi
 
 if [ $QUICK = 0 ] && [ -z "$STORY" ]; then
-  step "Screens"
-  ENGINE=${SCREEN_BROWSER:-firefox}
-  if [ -z "${CHROMIUM_PATH:-}" ] && ! node -e "process.exit(require('fs').existsSync(require('playwright')['$ENGINE'].executablePath()) ? 0 : 1)" 2>/dev/null; then
-    echo "${Y}skipped${N}: needs Playwright's $ENGINE (npx playwright install $ENGINE, use ./docker-test.sh, or set SCREEN_BROWSER=chromium CHROMIUM_PATH=...)"
-    FAILS+=("screens skipped: no browser")
-  else
-    names=$(grep -oE '^ +@[a-z0-9-]+' tests/stories/screens.feature | tr -d ' @')
-    tags='@screen'
-    if [ -n "$ONLY" ]; then names=$(echo "$ONLY" | tr , ' '); tags="@screen and ($(echo "$ONLY" | sed -e 's/[a-z0-9-]*/@&/g' -e 's/,/ or /g'))"; fi
-    for n in $names; do rm -f "$OUT/$n.png" "$OUT/$n.json"; done
-    TEST_STAGE=Screens "$CUKE" --profile screens --tags "$tags" || FAILS+=("screens (report: tests/out/screens.html)")
-    # contact sheet of every photograph: changed screens first
-    node tests/screens.js sheet >"$OUT/index.html"
-    changed=$(grep -l '"baseline": "changed"' "$OUT"/*.json 2>/dev/null | wc -l); new=$(grep -l '"baseline": "new"' "$OUT"/*.json 2>/dev/null | wc -l)
-    if [ $QUIET = 1 ]; then
-      [ $((changed + new)) = 0 ] || echo "Baselines: ${changed} changed (tests/out/diffs/), ${new} new; accept with --accept <name,name|all>"
-    else
-      echo "Baselines: ${changed} changed (pictures in tests/out/diffs/), ${new} new; accept with --accept <name,name|all>"
-      echo "Contact sheet: file://$OUT/index.html"
+  # Playwright's own build of a browser is installed (for Chromium, its headless shell is enough)
+  has_pw() { node -e "const fs = require('fs'), p = require('path'), x = require('playwright')['$1'].executablePath();
+    const dir = p.join(x, '..', '..', '..'), shell = '$1' === 'chromium' && fs.existsSync(dir) && fs.readdirSync(dir).some(d => d.startsWith('chromium_headless_shell-'));
+    process.exit(fs.existsSync(x) || shell ? 0 : 1)" 2>/dev/null; }
+  read -ra ENGINES <<<"$(echo "${SCREEN_BROWSER:-firefox}" | tr , ' ')"
+  names=$(grep -oE '^ +@[a-z0-9-]+' tests/stories/screens.feature | tr -d ' @')
+  tags='@screen'
+  if [ -n "$ONLY" ]; then names=$(echo "$ONLY" | tr , ' '); tags="@screen and ($(echo "$ONLY" | sed -e 's/[a-z0-9-]*/@&/g' -e 's/,/ or /g'))"; fi
+  # a second browser's photographs from an earlier run must not be accepted later as this run's
+  for b in firefox chromium webkit; do [[ " ${ENGINES[*]:1} " == *" $b "* ]] || rm -rf "${OUT:?}/$b"; done
+  for ENGINE in "${ENGINES[@]}"; do
+    # the first browser writes to tests/out/, every other one to tests/out/<browser>/
+    if [ "$ENGINE" = "${ENGINES[0]}" ]; then SO=$OUT; else SO=$OUT/$ENGINE; fi
+    LABEL=${SO#"$ROOT"/}; STAGE=Screens; [ ${#ENGINES[@]} -gt 1 ] && STAGE="Screens ($ENGINE)"
+    step "$STAGE"
+    CP=${CHROMIUM_PATH:-}
+    # no Playwright Chromium: fall back on an installed one (a cloud session's, or the host's)
+    if [ "$ENGINE" = chromium ] && [ -z "$CP" ] && ! has_pw chromium && [ -x /usr/bin/chromium ]; then CP=/usr/bin/chromium; fi
+    if { [ "$ENGINE" != chromium ] || [ -z "$CP" ]; } && ! has_pw "$ENGINE"; then
+      echo "$STAGE: ${Y}skipped${N}: needs Playwright's $ENGINE (npx playwright install $ENGINE, use ./docker-test.sh, or set SCREEN_BROWSER=chromium CHROMIUM_PATH=...)"
+      FAILS+=("screens in $ENGINE skipped: no browser")
+      continue
     fi
-  fi
+    mkdir -p "$SO"
+    for n in $names; do rm -f "$SO/$n.png" "$SO/$n.json"; done
+    SCREEN_BROWSER=$ENGINE CHROMIUM_PATH=$CP SHOTS_OUT=$SO SHOTS_LABEL=$LABEL TEST_STAGE=$STAGE \
+      "$CUKE" --profile screens --tags "$tags" || FAILS+=("screens in $ENGINE (report: $LABEL/screens.html)")
+    # contact sheet of every photograph: changed screens first
+    SHOTS_OUT=$SO SHOTS_LABEL=$LABEL node tests/screens.js sheet >"$SO/index.html"
+    changed=$(grep -l '"baseline": "changed"' "$SO"/*.json 2>/dev/null | wc -l); new=$(grep -l '"baseline": "new"' "$SO"/*.json 2>/dev/null | wc -l)
+    if [ $QUIET = 1 ]; then
+      [ $((changed + new)) = 0 ] || echo "Baselines${STAGE#Screens}: ${changed} changed ($LABEL/diffs/), ${new} new; accept with --accept <name,name|all>"
+    else
+      echo "Baselines: ${changed} changed (pictures in $LABEL/diffs/), ${new} new; accept with --accept <name,name|all>"
+      echo "Contact sheet: file://$SO/index.html"
+    fi
+  done
 fi
 
 step "Result"

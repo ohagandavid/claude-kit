@@ -95,7 +95,7 @@ Then('{string} makes the current picture its baseline', async function (cmd) {
   // the command line run-tests.sh --accept hands over to
   const said = execFileSync(process.execPath, [path.join(__dirname, '..', '..', 'screens.js'), 'accept', this.name],
     { env: { ...process.env, SHOTS_OUT: this.dirs.out, BASELINES: this.dirs.baselines }, encoding: 'utf8' });
-  assert.match(said, /accepted 1 baseline\(s\): home/);
+  assert.match(said, /accepted 1 firefox baseline\(s\): home/);
   const r = JSON.parse(fs.readFileSync(path.join(this.dirs.out, 'home.json'), 'utf8'));
   assert.equal(r.baseline, 'same'); assert.deepEqual(r.problems, []);
   assert.equal((await screens.compare(this.name, picture(), 'firefox', this.dirs)).status, 'same');

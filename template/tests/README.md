@@ -35,6 +35,12 @@ means everything passed. Output lands in `tests/out/`: `stories.html` and `scree
 (Cucumber's reports, with every step), `unit.log`, one PNG per screen with a `.json`
 verdict beside it, and `index.html`, a contact sheet of every screen (green border = passed).
 
+`./docker-test.sh` photographs the screens in Firefox and then Chromium
+(`SCREEN_BROWSER="firefox chromium"`, its default; set it to one browser for just that one).
+The first browser's pictures, report and contact sheet are in `tests/out/`, the second's in
+`tests/out/chromium/` (its diffs in `tests/out/chromium/diffs/`), and each browser has its
+own baselines. `--accept` accepts the named screens in every browser the last run used.
+
 ## Screens check themselves
 
 Each screen's photograph is compared, pixel by pixel, with its approved baseline

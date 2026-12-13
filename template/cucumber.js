@@ -8,10 +8,12 @@ const common = {
   strict: true,
   formatOptions: { snippetInterface: 'async-await' }
 };
-const out = name => ['./tests/stories/formatter.js', `html:${process.env.TEST_OUT || 'tests/out'}/${name}.html`];
+// the screens' report goes beside their pictures (tests/out/<browser>/ for a second browser)
+const out = name => ['./tests/stories/formatter.js',
+  `html:${(name === 'screens' && process.env.SHOTS_OUT) || process.env.TEST_OUT || 'tests/out'}/${name}.html`];
 // one worker per spare CPU; browser workers are heavier, so at most three of those
 const workers = Math.max(1, Math.min(6, require('os').availableParallelism() - 1));
-const engine = process.env.SCREEN_BROWSER || 'firefox';
+const engine = (process.env.SCREEN_BROWSER || 'firefox').split(/[ ,]+/)[0]; // run-tests.sh runs each of a list in turn
 
 module.exports = {
   default: { ...common, format: out('stories'), parallel: workers },
