@@ -18,6 +18,10 @@ Then('the page says {string}', async function (s) {
   const text = await this.play(() => STORY.text());
   assert.ok(text.includes(s), `expected "${s}" in: ${text.slice(0, 300)}`);
 });
+// What a screen shows, as a small local vision model sees it (tests/vision.js): noted here and
+// checked against the screen's photograph after the run, so put it last in a screen story.
+// The claim reads after "Does this screenshot show ...?": "a button labelled Count".
+Then('the screen shows {string}', function (claim) { this.looks.push(claim); });
 Then('the screen reads cleanly', async function () {
   assert.deepEqual(await this.play(() => { STORY.frames(3); return STORY.slips(); }), []);
 });

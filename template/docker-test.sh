@@ -21,9 +21,29 @@ export SCREEN_BROWSER=${SCREEN_BROWSER:-firefox chromium}
 TTY=; [ -t 1 ] && TTY=-t
 # a node_modules folder from a local npm install must not shadow the image's packages
 MASK=; [ -d node_modules ] && MASK="--mount type=tmpfs,destination=/work/node_modules"
-CMD=(./run-tests.sh "$@"); [ $# -gt 0 ] && [[ $1 != -* ]] && CMD=("$@")
-set -o pipefail
+CMD=(./run-tests.sh "$@"); OURS=1; [ $# -gt 0 ] && [[ $1 != -* ]] && { CMD=("$@"); OURS=0; }
+rm -f tests/out/fails.txt tests/out/looks.pending
+set -o pipefail +e
 docker run --rm --init $TTY --shm-size=1g --network=none $MASK \
-  --user "$(id -u):$(id -g)" -e TEST_SEED -e SCREEN_BROWSER -e BASELINES=/baselines \
+  --user "$(id -u):$(id -g)" -e TEST_SEED -e SCREEN_BROWSER -e BASELINES=/baselines -e LOOKS=later \
   -v "$PWD:/work" -v "$BASE:/baselines" -w /work "$IMAGE" "${CMD[@]}" \
   | sed -u "s#file:///work/#file://$PWD/#"
+rc=$?
+# a run of the tests (not --accept, not another command) leaves its failures in tests/out/fails.txt
+{ [ $OURS = 1 ] && [ -f tests/out/fails.txt ]; } || exit $rc
+mapfile -t FAILS < <(grep . tests/out/fails.txt)
+QUIET=1; [ -t 1 ] && QUIET=0
+for a in "$@"; do case $a in --quiet) QUIET=1 ;; --verbose) QUIET=0 ;; esac; done
+B=$'\e[1m' G=$'\e[32m' R=$'\e[31m' N=$'\e[0m'; [ -t 1 ] || { B= G= R= N=; }
+# the looks: the screens' pictures put to the local vision model, here on the host (tests/vision.js)
+if [ -f tests/out/looks.pending ] && [ "${LOOKS:-}" != off ]; then
+  [ $QUIET = 1 ] || printf '\n%s== Looks ==%s\n' "$B" "$N"
+  if command -v node >/dev/null; then
+    TEST_QUIET=$QUIET BASELINES=$BASE node tests/vision.js tests/out || FAILS+=("looks (what the model saw: tests/out/<screen>.json)")
+  else echo "Looks: skipped: no node on this host. Look at the new and changed screens yourself."; fi
+fi
+rm -f tests/out/looks.pending
+[ $QUIET = 1 ] || printf '\n%s== Result ==%s\n' "$B" "$N"
+if [ ${#FAILS[@]} = 0 ]; then echo "${G}${B}ALL PASSED${N}"; exit 0; fi
+[ $QUIET = 1 ] && echo
+echo "${R}${B}${#FAILS[@]} FAILED:${N}"; printf '  - %s\n' "${FAILS[@]}"; exit 1

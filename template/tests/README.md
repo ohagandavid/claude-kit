@@ -58,6 +58,34 @@ Baselines are kept out of the repository (each browser and font set draws its ow
 checkout shares them. `BASELINES=<dir>` moves them; `./docker-test.sh` mounts that folder.
 The contact sheet, `tests/out/index.html`, lists changed screens first.
 
+## What a screen shows
+
+A screen story can say what its screen should show, and a small local vision model
+(Moondream 2) checks it, so nobody has to open the picture:
+
+    Then the screen reads cleanly
+    And the screen shows "a button labelled Count"
+    And the screen shows "the words Nothing counted yet"
+
+The step only notes the claim. After the run `tests/vision.js` puts each claim to the model
+as "Is there <claim> in this image?", using the first browser's photograph. A model this
+small says "yes" to nearly everything, so its words are ignored: a claim passes when the
+model's probability for "yes" is at least 0.9 (`LOOKS_MIN`). On the placeholder app's
+screens, true claims score 0.92 to 0.98 and false ones 0.46 to 0.87. That is a thin margin,
+so write claims about things the screen shows plainly (words, buttons, headings, a row of
+circles), and treat a failed claim as "look at this one", not as proof of a bug. Each
+claim's score is in `tests/out/<screen>.json` under `vision`.
+
+Answers are cached by picture and claim in `../__project__-baselines/looks-cache.json`, so
+an unchanged screen is never asked again. A new picture takes about 15 to 35 s on a CPU,
+and about a second for each more claim about it.
+
+The model is served by llama.cpp's `llama-server` on `http://127.0.0.1:8090`
+(`LOOKS_URL` to move it); the starter kit's `looks-server.sh` downloads and starts it.
+`./docker-test.sh` runs the check on the host after the container, since the container has
+no network, and `./run-tests.sh` runs it itself. With no server running, the check is
+skipped and says so; `LOOKS=off` skips it on purpose.
+
 ## The canvas notices slips
 
 In jsdom the canvas draws nothing, but it notes every call that would draw a mistake: a

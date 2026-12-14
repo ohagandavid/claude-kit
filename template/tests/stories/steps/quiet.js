@@ -13,7 +13,7 @@ const plain = s => s.replace(/\x1b\[[0-9;]*m/g, '').replace(/\r/g, '');
 function run(world, args, { tty = false, env = {} } = {}) {
   const out = world.scratch = fs.mkdtempSync(path.join(require('os').tmpdir(), 'quiet-'));
   const e = { ...process.env, UNIT_TESTS: 'tests/unit/harness.test.js', TEST_OUT: out, ...env };
-  delete e.TEST_QUIET; delete e.TEST_STAGE;
+  delete e.TEST_QUIET; delete e.TEST_STAGE; delete e.LOOKS; // LOOKS=later: docker-test.sh, not this run, prints the result
   const cmd = ['./run-tests.sh', ...args];
   const r = tty
     ? spawnSync('script', ['-qfec', cmd.map(a => `'${a}'`).join(' '), '/dev/null'], { cwd: ROOT, env: e, encoding: 'utf8', timeout: 50000 })

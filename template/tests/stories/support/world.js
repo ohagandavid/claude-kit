@@ -94,6 +94,7 @@ class StoryWorld extends World {
     this.engine = kind === 'firefox' || kind === 'chromium' ? new BrowserEngine(kind) : new JsdomEngine();
     this.window = { width: 1400, height: 850 };
     this.cast = null; // the main character, once a step names them
+    this.looks = []; // what the screen should show, for tests/vision.js
   }
   play(fn, ...args) { return this.engine.play(fn, args); }
 }
@@ -121,7 +122,8 @@ After(async function ({ pickle, result }) {
       const problems = [...(result.message ? [result.message.split('\n')[0]] : []), ...(blank ? [blank] : []), ...(change.message ? [change.message] : []), ...e.errors.slice(0, 5)];
       fs.writeFileSync(path.join(OUT, `${this.shot}.json`), JSON.stringify({
         name: this.shot, scenario: pickle.name, ok: !failed && !blank && change.status !== 'changed', ...this.window, browser: e.browser,
-        baseline: change.status, ...(change.status === 'changed' ? { change: { pixels: change.pixels, share: change.share, box: change.box } } : {}), problems
+        baseline: change.status, ...(change.status === 'changed' ? { change: { pixels: change.pixels, share: change.share, box: change.box } } : {}), problems,
+        ...(this.looks.length ? { looks: this.looks } : {})
       }, null, 1) + '\n');
     } else if (failed && e.name === 'browser') this.attach(await e.screenshot(), 'image/png');
   } finally { await e.close(); }

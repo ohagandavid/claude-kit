@@ -10,6 +10,8 @@
 #   ./run-tests.sh --accept home,menu make the last run's pictures of these screens their baselines (all: every one)
 #   --quiet / --verbose  only failures and one line of totals per stage, or every check. The default is
 #                        verbose in a terminal and quiet otherwise (piped, or run by Claude)
+# Screens whose story says `Then the screen shows "..."` are put to a local vision model after
+# the run (tests/vision.js; LOOKS_URL, LOOKS=off). No model server: skipped, and it says so.
 # UNIT_TESTS="<files>" runs just these unit test files, even alongside --story.
 # TEST_OUT=<dir> writes the logs and reports there instead of tests/out (not the screens).
 # Screens are compared with approved baselines in ../__project__-baselines/<browser>/ (BASELINES=<dir>
@@ -121,8 +123,18 @@ if [ $QUICK = 0 ] && [ -z "$STORY" ]; then
       echo "Contact sheet: file://$SO/index.html"
     fi
   done
+  # what the first browser's screens show, as the local vision model sees it (tests/vision.js);
+  # ./docker-test.sh sets LOOKS=later and runs this on the host, as the container has no network
+  if [ "${LOOKS:-}" = later ]; then touch "$OUT/looks.pending"
+  else
+    step "Looks"
+    node tests/vision.js "$OUT" || FAILS+=("looks (what the model saw: tests/out/<screen>.json)")
+  fi
 fi
 
+printf '%s\n' "${FAILS[@]}" >"$OUT/fails.txt"
+# ./docker-test.sh prints the result itself, once the looks are checked
+[ "${LOOKS:-}" = later ] && { [ ${#FAILS[@]} = 0 ]; exit; }
 step "Result"
 [ $QUIET = 1 ] && [ ${#FAILS[@]} != 0 ] && echo
 if [ ${#FAILS[@]} = 0 ]; then echo "${G}${B}ALL PASSED${N}"; exit 0; fi

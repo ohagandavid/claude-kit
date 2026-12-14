@@ -55,11 +55,17 @@ the same kind of result.
   (the changed area, baseline first, changes in red); if the change is meant,
   `./docker-test.sh --accept <name>` (accepts it in each browser). When a screen changed in
   both browsers, open only Firefox's diff; open `tests/out/chromium/diffs/<name>.png` only
-  when Chromium alone changed. Look once at a new screen, then accept it. When many
+  when Chromium alone changed. Look once at a new screen that has no claims (below), then
+  accept it. When many
   screens change at once (a shared look such as a font or background), open one or two
   diffs and judge the rest from the `change` share and box in `tests/out/<name>.json`.
   Never open all the screenshots to make a first set of baselines: accept them with
   `--accept all` after one or two spot checks.
+- **Let the local model look first.** A screen story can end with `And the screen shows
+  "<what>"`, which a local vision model checks after the run (`tests/README.md`, "What a
+  screen shows"). Give every new screen two or three such claims. A screen whose claims
+  pass needs no look from you even when it is new: accept it. Open a picture only when a
+  claim fails, or when the run says the looks were skipped.
 - The canvas in every jsdom story notes drawing slips (NaN or Infinity numbers, negative
   radii, text reading "undefined"), and the story fails naming the call, so a drawing bug
   shows up as one line of text rather than a picture to inspect.
