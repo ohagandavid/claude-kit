@@ -81,7 +81,7 @@ an unchanged screen is never asked again. A new picture takes about 15 to 35 s o
 and about a second for each more claim about it.
 
 The model is served by llama.cpp's `llama-server` on `http://127.0.0.1:8090`
-(`LOOKS_URL` to move it); the starter kit's `looks-server.sh` downloads and starts it.
+(`LOOKS_URL` to move it); `./looks-server.sh` (in the project folder) downloads and starts it.
 `./docker-test.sh` runs the check on the host after the container, since the container has
 no network, and `./run-tests.sh` runs it itself. With no server running, the check is
 skipped and says so; `LOOKS=off` skips it on purpose.

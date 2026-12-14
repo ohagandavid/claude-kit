@@ -26,7 +26,7 @@ replace it story first.
   that check fails.
 - Drawing bugs come back as one line of text (`arc: argument 0 is NaN`), not a picture.
 
-`looks-server.sh [dir]` sets up and serves the local vision model the screen checks use
+`template/looks-server.sh [dir]` (copied to the project root) sets up and serves the local vision model the screen checks use
 (llama.cpp's Vulkan build and Moondream 2, about 4.5 GB in `dir`, default `~/llm`), on
 `127.0.0.1:8090`. Without it the screen checks are skipped and Claude looks itself.
 
@@ -42,6 +42,7 @@ replace it story first.
 | `docker-test.sh` | Runs the tests in that image, screens in both Firefox and Chromium (`SCREEN_BROWSER=firefox` for one), network off, mounting only the current worktree (parallel worktrees can test at once); the image tag follows the Dockerfile and lockfile |
 | `run-tests.sh` | Syntax check, unit tests, stories, screens and a contact sheet; `--quick`, `--shots`, `--only`, `--story`, `--accept`. Quiet (failures and totals only) when Claude runs it, `--verbose` to see every check. `SCREEN_BROWSER=chromium` (or a list, `"firefox chromium"`) picks the browsers; without Playwright's Chromium it uses `CHROMIUM_PATH` or `/usr/bin/chromium` (cloud sessions, the host) |
 | `tests/vision.js` | The looks: `Then the screen shows "..."` claims checked after the run by Moondream 2 (a local vision model) through the probability of "yes", cached per picture; run on the host by `docker-test.sh`, skipped (and said so) without a model server |
+| `looks-server.sh` | Sets up and serves the local vision model for the looks (llama.cpp's Vulkan build and Moondream 2, about 4.5 GB in `~/llm`, `LOOKS_DIR` to move it) on `127.0.0.1:8090`; loopback only, CPU if the GPU isn't usable |
 | `tests/screens.js` | Screen baselines with pixelmatch: an unchanged screen passes unseen, a changed one fails with a small cropped before/after diff, `--accept <name|all>` approves. Baselines live outside the repo in `../<slug>-baselines/<browser>/` |
 | `cucumber.js`, `tests/` | The story system: `harness.js` loads `index.html` into jsdom with a seeded `Math.random` and a frozen clock; `world.js` runs each scenario in jsdom or a headless browser; the jsdom canvas notes drawing slips (NaN, Infinity, negative radii, "undefined" text) and fails the story; `page/story.js` has click/press/type/frames helpers; `params.js` the shared words; `formatter.js` one line per scenario; `tests/README.md` explains it all |
 | `docs/design.md` → `docs/make-design-doc.js` | Markdown design doc with `{{placeholders}}` (test counts, date, and live values from `docs/design-data.js`) and screenshots, turned into a styled `.odt` (via `soffice`) |
