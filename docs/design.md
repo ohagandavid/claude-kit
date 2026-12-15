@@ -1,5 +1,5 @@
 # Claude Starter Kit
-> Project types and an orchestra of Claude agents, {{date}}
+> Project types (JavaScript/HTML and Java) and an orchestra of Claude agents, {{date}}
 
 [[toc]]
 
@@ -9,15 +9,16 @@ The kit starts a new project with the owner's habits already in place: a branch 
 
 ## Picking the project type
 
-`./init.sh --type <type> <folder> "<Name>" [slug]` makes a project of that type. `./init.sh --list-types` prints one line per type, such as `js  JavaScript/HTML in the browser, no build step`. Without `--type` the kit asks `Project type? [js]` in a terminal, and makes a `js` project when nobody is there to answer (a script, a remote session). An unknown type is refused before any folder is made.
+`./init.sh --type <type> <folder> "<Name>" [slug]` makes a project of that type. `./init.sh --list-types` prints one line per type: `js  JavaScript/HTML in the browser, no build step` and `java  Java 21 web app, Gradle, Playwright and Cucumber-JVM`. Without `--type` the kit asks `Project type? [js]` in a terminal, and makes a `js` project when nobody is there to answer (a script, a remote session). An unknown type is refused before any folder is made.
 
 Table: How the template is laid out
 | Folder | Holds |
 | --- | --- |
 | `template/common/` | What every type shares: six agents, the conductor's guide, the swarm library and scripts, the story-first and ship-it skills |
 | `template/js/` | The JavaScript/HTML type: its `TYPE` line, `NEXT` steps, `CLAUDE.md`, settings, `orchestra.env`, the designer agent, the test harness and the placeholder app |
+| `template/java/` | The Java type: the same kinds of files, a Gradle build with its wrapper, the Java test harness and the placeholder app |
 
-`init.sh` copies common first and the type on top; a type's file wins over a common file at the same path. As before, a file already in the folder is never overwritten; it is listed under "Already there" for a hand merge, so an existing repo keeps its own `CLAUDE.md` and agents.
+`init.sh` copies common first and the type on top, and names the project: `__PROJECT__` becomes the name, `__project__` the slug, and `__package__` and `__pkgpath__` a Java package made from the slug (`orchestra-demo` becomes `orchestra.demo`, in `orchestra/demo/`; a word starting with a digit gets a leading `_`, a Java keyword a trailing one); a type's file wins over a common file at the same path. As before, a file already in the folder is never overwritten; it is listed under "Already there" for a hand merge, so an existing repo keeps its own `CLAUDE.md` and agents.
 
 ## The orchestra
 
@@ -29,7 +30,7 @@ Table: The agents every new project gets
 | `story-writer` | Sonnet | The Gherkin story, committed alone; stops for the owner's OK |
 | `planner` | Opus | The architect: spec, contract and task graph in `docs/plans/`; writes nothing else |
 | `implementer` | Sonnet | One task in its own worktree (`isolation: worktree`), only the files it owns, at most 3 tries |
-| `designer` | Sonnet | Looks and screens for the js type: diffs, look claims, accepting screens |
+| `designer` | Sonnet | Looks and screens for the js type: diffs, look claims, accepting screens; for the java type the page objects, which only it changes |
 | `test-runner` | Haiku | QA: runs the tests and reports only failures, in a few lines |
 | `reviewer` | Opus | Reads each diff against the story and contract; answers with JSON; never edits |
 | `doc-writer` | Haiku | Brings the design document up to date from the final diff |
@@ -53,10 +54,27 @@ After the owner approves a story, the planner writes two files. `docs/plans/<tas
 
 `./swarm.sh --best-of 2 <plan> <id>` races a stubborn task on Sonnet and Opus; the review keeps the first racer that passes and removes the other's worktree, keeping its branch for the owner. Nothing in the scripts resets, force-deletes or pushes a branch. `.claude/orchestra.env` holds the type's test commands; the environment overrides them and the models, caps and parallelism.
 
+## The Java type
+
+A Java project is a small web app on Java 21: `App.java` serves `src/main/resources/public/` with the JDK's own `com.sun.net.httpserver` on port 8080 (`./gradlew run`), or on a free port for the tests. It is built with Gradle (Kotlin DSL, a Java 21 toolchain, the 9.9.4 wrapper committed with its jar) and tested in headless Chromium with Playwright for Java.
+
+Table: How a Java project is tested
+| Piece | What it does |
+| --- | --- |
+| `RunStoriesTest` | A JUnit Platform suite that plays every `tests/stories/*.feature` with Cucumber-JVM 7 on JUnit 5 |
+| `steps/` | Step definitions and hooks: the app on a free port, one Chromium for the run, a fresh traced browser context per scenario (PicoContainer shares it with the steps) |
+| `pages/` | Page objects such as `CounterPage`: the only way steps and tests reach the page, and only the designer changes them; locators by role, label, text or test id |
+| `support/BasePlaywrightTest` | A base for plain JUnit 5 browser tests, a `TestWatcher` with the same trace on failure (`HomePageTest` uses it) |
+| `docker-test.sh` | `./gradlew test` in `mcr.microsoft.com/playwright/java` at the Playwright version `build.gradle.kts` names |
+
+A failed scenario or test keeps its Playwright trace in `build/traces/<name>.zip` and Gradle prints its path; passing ones leave none, and each run starts with the folder empty. Tests never wait by the clock, never use XPath, and take the user from `-DtestUser`. The design-doc generator is the js type's, counting JUnit tests from Gradle's results, run with Node on the host.
+
+The Java type shares `template/common/` with js: the six common agents, the conductor's guide and the swarm scripts are the same files byte for byte. What is its own is `CLAUDE.md` (the Gradle commands, the Java rules, the review checklist, and what each agent's job means in a Java project), the designer, the settings (which allow Gradle and local git, and deny `git push`), and `orchestra.env`: `./gradlew clean test` before every swarm merge, `./gradlew test` while a worker works, and workers may run only Gradle's tests and Playwright's CLI. The review checklist reaches the swarm's headless reviewer through `CLAUDE.md`, which Claude Code loads in every session, so the scripts needed no change.
+
 ## Where this came from
 
 The roles, contracts first, a worktree per worker, file ownership checked before any model is asked, a reviewer giving a JSON verdict, merging one at a time with the full tests, and the retry caps follow the owner's Google AI Mode research on swarming a coding project with several models. The kit differs in three ways: every model is Claude (the reviewer differs from the coder by model, not by vendor), it uses Claude Code's own headless mode and subagents rather than CrewAI or LangGraph, and a failed merge is never undone by rewriting history.
 
 ## Testing the kit
 
-`./test-kit.sh` plays the story `tests/stories/orchestra-js.feature` against `init.sh` and the swarm scripts in temporary folders, with a stand-in for Claude Code that logs its arguments and acts out workers and reviewers (writing, straying, breaking tests, running out of turns, being rejected), so no model is called. `./test-kit.sh --full` also makes a project of each type and runs its full Docker test run. The scripts were also run once for real: a one-task plan swarmed, reviewed and merged by Haiku for two cents.
+`./test-kit.sh` plays the stories `tests/stories/orchestra-js.feature` and `java-orchestra.feature` against `init.sh` and the swarm scripts in temporary folders, with a stand-in for Claude Code that logs its arguments and acts out workers and reviewers (writing, straying, breaking tests, running out of turns, being rejected), so no model is called. For the Java type it also runs Gradle once for real, with a scenario that fails on purpose, to see its trace kept and no other (`--no-gradle` skips that), and it checks that a js project comes out byte for byte as the orchestra-js merge made it. `./test-kit.sh --full` also makes a project of each type and runs its full Docker test run. The scripts were also run once for real: a one-task plan swarmed, reviewed and merged by Haiku for two cents.
