@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Tests the kit itself: plays tests/stories/*.feature against init.sh and the swarm scripts,
 # in temporary folders, with a stand-in for Claude Code (no model is called, nothing costs).
-#   ./test-kit.sh           the kit's scenarios (a few seconds)
-#   ./test-kit.sh --full    also make a project of each type and run its full Docker test run
+#   ./test-kit.sh             the kit's scenarios (a minute or two: one real Gradle run, for the
+#                             Java type's traces; the first one downloads Gradle and the libraries)
+#   ./test-kit.sh --no-gradle the same without that Gradle run (a few seconds)
+#   ./test-kit.sh --full      also make a project of each type and run its full Docker test run
 # Exit code 0 = all passed.
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
@@ -16,6 +18,8 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL [$SCENARIO] $*"; }
 check() { local what=$1; shift; if "$@" >/dev/null 2>&1; then ok; else bad "$what"; fi; }
 has() { grep -qF -- "$2" "$1"; }
 init() { "$KIT/init.sh" "$@" </dev/null; }
+FULL= GRADLE=1
+for a in "$@"; do case $a in --full) FULL=1 ;; --no-gradle) GRADLE= ;; esac; done
 
 # ---------- Picking the type ----------
 scenario "The owner names the project type"
@@ -144,9 +148,9 @@ export FAKE=$TMP/fake PATH=$TMP/bin:$PATH
 # The stand-in project's "full tests": no owned file may say FAIL.
 export TEST_CMD='! grep -rqs FAIL --include=*.txt .' QUICK_TEST_CMD=true
 
-newproj() { # a fresh project on task branch "feature" with the given plan
+newproj() { # a fresh project (of type $PTYPE, js by default) on task branch "feature" with the given plan
   local d=$TMP/$1; rm -rf "$d" "$d"-swarm-* "$FAKE"; mkdir -p "$FAKE"
-  init --type js "$d" "Swarm Test" >/dev/null 2>&1
+  init --type "${PTYPE:-js}" "$d" "Swarm Test" >/dev/null 2>&1
   mkdir -p "$d/docs/plans"; cat > "$d/docs/plans/feature.json"
   echo "# Spec" > "$d/docs/plans/feature.md"
   git -C "$d" add -A && git -C "$d" commit -qm start && git -C "$d" switch -qc feature
@@ -307,7 +311,193 @@ check "listed" grep -q '^  CLAUDE.md$' <<< "$out"
 check "reviewer listed" grep -q '^  .claude/agents/reviewer.md$' <<< "$out"
 check "others added" test -f "$R/.claude/agents/planner.md" -a -f "$R/.claude/agents/designer.md"
 
-if [ "${1:-}" = --full ]; then
+# ---------- The Java type (tests/stories/java-orchestra.feature) ----------
+scenario "Java is one of the project types"
+out=$("$KIT/init.sh" --list-types)
+check "java line" grep -qx 'java  Java 21 web app, Gradle, Playwright and Cucumber-JVM' <<< "$out"
+check "js line still there" grep -qx 'js  JavaScript/HTML in the browser, no build step' <<< "$out"
+
+scenario "Make a Java project"
+J=$TMP/orchestra-demo
+out=$(init --type java "$J" "Orchestra Demo" 2>&1); rc=$?
+check "init exits 0 ($out)" test $rc -eq 0
+check "says which type" grep -q 'Starter kit (java: Java 21 web app' <<< "$out"
+for f in build.gradle.kts settings.gradle.kts gradlew gradlew.bat gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties; do
+  check "has $f" test -f "$J/$f"
+done
+check "gradlew executable" test -x "$J/gradlew"
+check "wrapper jar is a real jar" bash -c "unzip -l '$J/gradle/wrapper/gradle-wrapper.jar' | grep -q GradleWrapperMain"
+check "wrapper on Gradle 9" grep -q 'gradle-9\.[0-9.]*-bin\.zip' "$J/gradle/wrapper/gradle-wrapper.properties"
+check "root project named orchestra-demo" grep -qx 'rootProject.name = "orchestra-demo"' "$J/settings.gradle.kts"
+check "Java 21 toolchain" grep -q 'JavaLanguageVersion.of(21)' "$J/build.gradle.kts"
+check "App.java at the package's path" test -f "$J/src/main/java/orchestra/demo/App.java"
+check "App.java in package orchestra.demo" grep -qx 'package orchestra.demo;' "$J/src/main/java/orchestra/demo/App.java"
+check "App uses the JDK's HTTP server" grep -q 'com.sun.net.httpserver.HttpServer' "$J/src/main/java/orchestra/demo/App.java"
+check "main class set" grep -q 'mainClass = "orchestra.demo.App"' "$J/build.gradle.kts"
+check "counter page" grep -q 'id="count"' "$J/src/main/resources/public/index.html"
+check "counter story" test -f "$J/tests/stories/counter.feature"
+check "CounterPage page object" grep -qx 'package orchestra.demo.pages;' "$J/src/test/java/orchestra/demo/pages/CounterPage.java"
+check "steps drive the CounterPage" grep -q 'new CounterPage(' "$J/src/test/java/orchestra/demo/steps/CounterSteps.java"
+check "stories read from tests/stories" grep -q '@SelectDirectories("tests/stories")' "$J/src/test/java/orchestra/demo/RunStoriesTest.java"
+check "BasePlaywrightTest is a TestWatcher" grep -q 'implements TestWatcher' "$J/src/test/java/orchestra/demo/support/BasePlaywrightTest.java"
+check "a JUnit test uses it" grep -q 'extends BasePlaywrightTest' "$J/src/test/java/orchestra/demo/HomePageTest.java"
+check "no package.json" test ! -e "$J/package.json"
+check "no js/ folder" test ! -e "$J/js"
+check "no Node test harness" test ! -e "$J/run-tests.sh" -a ! -e "$J/cucumber.js" -a ! -e "$J/.devcontainer"
+check "CLAUDE.md says Java" has "$J/CLAUDE.md" "Project type: Java"
+check "CLAUDE.md names the package" has "$J/CLAUDE.md" "src/test/java/orchestra/demo/pages/"
+check "no placeholder left" bash -c "! grep -rIl '__PROJECT__\|__project__\|__package__\|__pkgpath__' '$J' --exclude-dir=.git"
+check "no placeholder in a path" bash -c "! find '$J' -name '*__*' | grep -q ."
+check "docker image follows the Playwright version" grep -q 'playwright/java:v$PW-noble' "$J/docker-test.sh"
+check "docker-test.sh executable" test -x "$J/docker-test.sh"
+check "Playwright MCP server" jq -e '.mcpServers.playwright.args | index("@playwright/mcp@latest")' "$J/.mcp.json"
+init --type java "$TMP/pkg1" "3D Shop" >/dev/null 2>&1
+check "a digit-first word becomes a legal package" test -f "$TMP/pkg1/src/main/java/_3d/shop/App.java"
+init --type java "$TMP/pkg2" "New Class" >/dev/null 2>&1
+check "a Java keyword becomes a legal package" grep -qx 'package new_.class_;' "$TMP/pkg2/src/main/java/new_/class_/App.java"
+
+scenario "The project comes with the same seven agents as the JS type"
+JS=$TMP/orchestra-demo-js; init --type js "$JS" "Orchestra Demo" >/dev/null 2>&1
+JA=$J/.claude/agents
+check "same agent files" test "$(ls "$JA")" = "$(ls "$JS/.claude/agents")"
+for a in $(ls "$JS/.claude/agents"); do
+  check "${a%.md}: same name" test "$(field "$JA/$a" name)" = "$(field "$JS/.claude/agents/$a" name)"
+  check "${a%.md}: same model" test "$(field "$JA/$a" model)" = "$(field "$JS/.claude/agents/$a" model)"
+done
+for a in planner story-writer implementer test-runner reviewer doc-writer; do
+  check "$a: the shared file, unchanged" cmp "$JA/$a.md" "$JS/.claude/agents/$a.md"
+done
+check "designer owns the page objects" has "$JA/designer.md" "The page objects are yours alone"
+check "designer knows the pages folder" has "$JA/designer.md" "src/test/java/orchestra/demo/pages/"
+check "designer: role and label locators" has "$JA/designer.md" "getByRole"
+check "designer starts in a worktree" test "$(field "$JA/designer.md" isolation)" = worktree
+C=$J/CLAUDE.md
+check "only the designer changes page objects" has "$C" "**Only the \`designer\` changes page objects.**"
+check "implementer never touches pages/" has "$C" "never
+  \`pages/\`"
+check "test-runner runs Gradle, reports trace paths" has "$C" "\`test-runner\` (Haiku): runs \`./gradlew test\`"
+check "test-runner: only failures and traces" has "$C" "reports only
+  the failed tests"
+check "agents speak Gradle" has "$C" "./gradlew test --tests"
+check "agents speak Playwright for Java" has "$C" "Playwright for Java"
+for w in getByRole getByLabel getByTestId Thread.sleep XPath -DtestUser 'TestUser.name()'; do check "Java rule: $w" has "$C" "$w"; done
+check "says who does each step" has "$C" "Who does each step"
+check "imports the conductor's guide" grep -qx '@.claude/orchestra.md' "$C"
+check "conductor's guide shared with js" cmp "$J/.claude/orchestra.md" "$JS/.claude/orchestra.md"
+check "test user read from -DtestUser" grep -q 'getProperty("testUser"' "$J/src/test/java/orchestra/demo/support/TestUser.java"
+code() { grep -rhi -- "$1" "$J/src" | grep -vE '^[[:space:]]*(\*|//)'; } # code lines, not comments
+check "no Thread.sleep in the tests" test -z "$(code Thread.sleep)"
+check "no XPath in the tests" test -z "$(code xpath)"
+S=$J/.claude/settings.json
+check "valid JSON" jq -e . "$S"
+for r in 'Bash(./gradlew:*)' 'Bash(./docker-test.sh:*)' 'Bash(./swarm.sh:*)' 'Bash(./review-swarm.sh:*)' 'Bash(git add:*)' 'Bash(git commit:*)' 'Bash(git worktree:*)' 'Bash(git merge:*)'; do
+  check "allows $r" jq -e --arg r "$r" '.permissions.allow | index($r)' "$S"
+done
+check "denies git push" jq -e '.permissions.deny | index("Bash(git push:*)")' "$S"
+check "allows no push" bash -c "! jq -r '.permissions.allow[]' '$S' | grep -q push"
+check "allows no npm or node" bash -c "! jq -r '.permissions.allow[]' '$S' | grep -qE 'npm|Bash\(node:'"
+
+scenario "Java swarms with the same scripts as the JS type"
+for f in swarm.sh review-swarm.sh .claude/swarm-lib.sh; do check "$f identical to js" cmp "$J/$f" "$JS/$f"; done
+check "swarm.sh executable" test -x "$J/swarm.sh"
+E=$J/.claude/orchestra.env
+check "full run is Gradle" grep -qx 'TEST_CMD="./gradlew clean test --console=plain"' "$E"
+check "quick run is Gradle" grep -qx 'QUICK_TEST_CMD="./gradlew test --console=plain"' "$E"
+check "workers may run Gradle tests and Playwright only" grep -qx 'WORKER_BASH="Bash(./gradlew test:\*),Bash(./gradlew clean test:\*),Bash(./gradlew playwright:\*)"' "$E"
+check "review checklist in CLAUDE.md" has "$C" "## 6. Review checklist"
+for w in 'Thread.sleep' 'XPath' 'an empty test' 'fixed test user'; do check "checklist: $w" bash -c "sed -n '/## 6. Review checklist/,/## 7/p' '$C' | grep -qF '$w'"; done
+check "env and checklist are all that differ in .claude/ besides the designer and settings" bash -c "diff -rq '$J/.claude' '$JS/.claude' | grep -vE 'orchestra.env|designer.md|settings.json' | grep -q . && exit 1 || exit 0"
+
+scenario "Swarm a request across parallel workers (Java)"
+D=$(PTYPE=java newproj jsw <<< "$plan3")
+check "a Java project" has "$D/CLAUDE.md" "Project type: Java"
+out=$(cd "$D" && FAKE_SLEEP=1 env -u QUICK_TEST_CMD ./swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "exits 0 ($out)" test $rc -eq 0
+check "a worktree per ready task" test -d "$D-swarm-a" -a -d "$D-swarm-b"
+check "on swarm/<task-id>" git -C "$D" show-ref -q refs/heads/swarm/a
+check "c waits for a" grep -q 'waiting: c (after a)' <<< "$out"
+check "sonnet workers" test "$(grep -c ' sonnet  ' "$FAKE/log")" -eq 2
+check "at once" test "$(awk '{print int($1)}' "$FAKE/log" | uniq | wc -l)" -eq 1
+check "15 turns" grep -q -- '--max-turns 15' "$FAKE/log"
+check "may run Gradle tests" grep -qF 'Bash(./gradlew test:*)' "$FAKE/log"
+check "may run Playwright" grep -qF 'Bash(./gradlew playwright:*)' "$FAKE/log"
+check "may commit" grep -qF 'Bash(git commit:*)' "$FAKE/log"
+check "no Node or Docker commands" bash -c "! grep -oE -- '--allowedTools [^ ]*' '$FAKE/log' | grep -qE 'docker-test|node|run-tests'"
+check "may not push" grep -qF -- '--disallowedTools Bash(git push:*)' "$FAKE/log"
+check "told to test with Gradle" grep -qF 'Test while working with: ./gradlew test --console=plain' "$FAKE/log"
+check "told to commit" grep -qF 'Commit your work before you finish' "$FAKE/log"
+check "results and cost logged" jq -e '.total_cost_usd' "$D/tests/out/swarm/a.json"
+check "swarm logs ignored by git" test -z "$(git -C "$D" status --porcelain)"
+D=$(PTYPE=java newproj jrace <<< "$plan3")
+echo badtest-sonnet > "$FAKE/work-a"
+out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json a 2>&1)
+check "raced on sonnet" grep -q 'start: a-sonnet on sonnet' <<< "$out"
+check "and opus" grep -q 'start: a-opus on opus' <<< "$out"
+out=$(cd "$D" && MAX_REVIEWS=0 ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "the one that passes wins" bash -c "git -C '$D' log -1 --format=%b --grep='^Swarm merge: a$' feature | grep -q 'swarm/a-opus'"
+
+scenario "Review and merge the swarm (Java)"
+D=$(PTYPE=java newproj jrev <<< "$plan3")
+echo stray > "$FAKE/work-a"; echo reject > "$FAKE/review-b"
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "stray branch rejected without a model" grep -q 'Round 1: Changed files the task does not own' "$D/tests/out/swarm/a.review"
+check "stray branch merged after the fix" git -C "$D" log --format=%s feature --grep='^Swarm merge: a$'
+check "reviewer on opus" grep -q ' opus review ' "$FAKE/log"
+check "reviewer reads the Java checklist" bash -c "awk '/ opus review /{print \$5}' '$FAKE/log' | tail -n1 | xargs -I{} grep -q 'Review checklist' {}/CLAUDE.md"
+check "two review rounds, then left" test "$(grep -c '^rework: b' <<< "$out")" -eq 2
+check "left for the owner" grep -q 'left for the owner: swarm/b' <<< "$out"
+check "its worktree kept" test -d "$D-swarm-b"
+check "exits non-zero" test $rc -ne 0
+check "merges one at a time" test "$(git -C "$D" rev-list --merges --count main..feature)" -eq 1
+check "never git reset --hard" bash -c "! grep -q 'reset --hard' '$FAKE/log' && ! grep -nE 'git (-C [^ ]+ )?reset' '$D/review-swarm.sh' '$D/.claude/swarm-lib.sh' | grep -vE 'disallowedTools|#'"
+D=$(PTYPE=java newproj jbroken <<< "$plan3")
+echo badtest > "$FAKE/work-a"
+(cd "$D" && ./swarm.sh docs/plans/feature.json a >/dev/null 2>&1)
+before=$(git -C "$D" rev-parse feature)
+out=$(cd "$D" && MAX_REVIEWS=0 ./review-swarm.sh docs/plans/feature.json a 2>&1)
+check "committed only after the full run passes" test "$(git -C "$D" rev-parse feature)" = "$before"
+check "merge undone without a reset" test ! -e "$D/.git/MERGE_HEAD" -a -z "$(git -C "$D" status --porcelain --untracked-files=no)"
+check "the full run is the project's Gradle run by default" bash -c "cd '$D' && env -u TEST_CMD bash -c 'HERE=\$PWD; . .claude/swarm-lib.sh; [ \"\$TEST_CMD\" = \"./gradlew clean test --console=plain\" ]'"
+
+scenario "The JavaScript/HTML project is unchanged"
+REF=$(git -C "$KIT" log --format=%H -1 --grep='^Merge orchestra-js' 2>/dev/null)
+if [ -n "$REF" ]; then
+  mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
+  "$TMP/ref-kit/init.sh" --type js "$TMP/plain-ref" "Plain Test" </dev/null >/dev/null 2>&1
+  init --type js "$TMP/plain-now" "Plain Test" >/dev/null 2>&1
+  check "same files, same bytes as the JS orchestra merge makes" diff -r --exclude=.git "$TMP/plain-ref" "$TMP/plain-now"
+  check "same modes" test "$(cd "$TMP/plain-ref" && find . -path ./.git -prune -o -type f -printf '%m %p\n' | sort)" = "$(cd "$TMP/plain-now" && find . -path ./.git -prune -o -type f -printf '%m %p\n' | sort)"
+else
+  echo "skip: no 'Merge orchestra-js' commit to compare the js output with"
+fi
+
+scenario "A failing browser test leaves a trace"
+if [ -z "$GRADLE" ]; then
+  echo "skip: --no-gradle (traces need a real Gradle run)"
+elif ! java -version 2>&1 | grep -qE 'version "(2[1-9]|[3-9][0-9])'; then
+  echo "skip: no Java 21 or later on this machine to run Gradle"
+else
+  T=$TMP/traced; init --type java "$T" "Traced App" >/dev/null 2>&1
+  cat > "$T/tests/stories/broken.feature" <<'EOF'
+Feature: Broken on purpose
+  Scenario: A count that never comes
+    Given the test user opens the app
+    When they click Count 1 time
+    Then the page says "Counted 99 times."
+EOF
+  mkdir -p "$T/build/traces"; echo stale > "$T/build/traces/one-click-is-counted-in-the-singular.zip"
+  (cd "$T" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test --console=plain > "$TMP/traced.log" 2>&1); rc=$?
+  check "the run fails" test $rc -ne 0
+  check "the failing scenario is named" grep -q 'A count that never comes FAILED' "$TMP/traced.log"
+  check "the passing ones ran" test "$(grep -ho '<testcase ' "$T"/build/test-results/test/*.xml | wc -l)" -eq 8
+  check "its trace is saved" unzip -l "$T/build/traces/a-count-that-never-comes.zip"
+  check "the run says where" grep -qx 'trace: build/traces/a-count-that-never-comes.zip' "$TMP/traced.log"
+  check "passing scenarios leave no trace" test "$(ls "$T/build/traces")" = a-count-that-never-comes.zip
+  if [ $rc -eq 0 ] || [ ! -f "$T/build/traces/a-count-that-never-comes.zip" ]; then tail -n 30 "$TMP/traced.log"; fi
+fi
+
+if [ -n "$FULL" ]; then
   for t in $("$KIT/init.sh" --list-types | cut -d' ' -f1); do
     scenario "A fresh $t project passes its full test run"
     d=$TMP/full-$t

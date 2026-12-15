@@ -8,15 +8,18 @@ Lightlag or to games.
 
 ## Use it
 
-    ./init.sh --list-types                        # js  JavaScript/HTML in the browser, no build step
+    ./init.sh --list-types                        # js    JavaScript/HTML in the browser, no build step
+                                                  # java  Java 21 web app, Gradle, Playwright and Cucumber-JVM
     ./init.sh --type js ~/code/my-app "My App"
+    ./init.sh --type java ~/code/orchestra-demo "Orchestra Demo"   # package orchestra.demo
     cd ~/code/my-app && ./docker-test.sh
 
 `init.sh` copies `template/common/` and then `template/<type>/` into the folder (new, or an
 existing repo: it never overwrites a file, it lists the ones it skipped), puts the project's
-name in, and starts a git repo if there isn't one. Without `--type` it asks in a terminal
+name in (`__PROJECT__` the name, `__project__` the slug, `__package__` and `__pkgpath__` a
+Java package made from the slug, in text and in paths), and starts a git repo if there isn't one. Without `--type` it asks in a terminal
 and makes a `js` project when nobody can answer (a script). `./test-kit.sh` tests the kit
-itself (`--full` also makes a project of each type and runs its full Docker test run). Then paste `PROJECT-INSTRUCTIONS.md` into the new claude.ai project's
+itself (one real Gradle run included; `--no-gradle` skips it, `--full` also makes a project of each type and runs its full Docker test run). Then paste `PROJECT-INSTRUCTIONS.md` into the new claude.ai project's
 instructions. The template carries a tiny placeholder app (a counter) whose story, screens,
 unit tests and design doc all pass, so the pipeline is proven before the first real request;
 replace it story first.
@@ -32,7 +35,7 @@ imported by `CLAUDE.md`):
 | `story-writer` | Sonnet | The Gherkin story, then stops for the owner's OK |
 | `planner` | Opus | The architect: spec, contract (shared names, ids, data shapes) and task graph, every file with one owner |
 | `implementer` | Sonnet | One task, in its own worktree, only the files it owns, at most 3 tries |
-| `designer` | Sonnet | Looks and screens (js) |
+| `designer` | Sonnet | Looks and screens (js); the page objects, which only it changes (java) |
 | `test-runner` | Haiku | QA: runs the tests, reports only failures |
 | `reviewer` | Opus | Reads each diff against story and contract; JSON verdict; never edits |
 | `doc-writer` | Haiku | The design document from the final diff |
@@ -82,13 +85,40 @@ Nothing resets, force-deletes or pushes.
 | `.gitignore`, `.dockerignore`, `.nojekyll` | Test output, node_modules, the intermediate .fodt; `.nojekyll` so GitHub Pages serves the repo as-is |
 | `index.html`, `js/main.js`, `style.css` | The placeholder app |
 
+## The Java type
+
+`template/java/` (`./init.sh --type java <folder> "<Name>"`) makes a Java 21 web app built
+with Gradle (Kotlin DSL; the wrapper, 9.9.4, is committed with its jar) and tested in
+headless Chromium with Playwright for Java, through Cucumber-JVM stories on JUnit 5. It
+shares `template/common/` with js, so its agents (but the designer), conductor's guide and
+swarm scripts are the same files; only `CLAUDE.md`, the settings, `orchestra.env` and the
+designer are its own.
+
+| File | Job |
+| --- | --- |
+| `CLAUDE.md` | The working rules, with Gradle commands, the Java rules (page objects only the designer changes, `getByRole`/`getByLabel`/`getByTestId`, no `Thread.sleep` or XPath, users from `-DtestUser`), the review checklist (which the swarm's headless reviewer reads too) and what each agent does in a Java project |
+| `.claude/settings.json` | Allows `./gradlew`, `./docker-test.sh`, the swarm scripts and local git; asks before `reset --hard` and `branch -D`; denies `git push` |
+| `.claude/orchestra.env` | `./gradlew clean test` for merges, `./gradlew test` for workers, who may run only Gradle's tests and Playwright's CLI |
+| `.claude/agents/designer.md` | The designer, who owns `src/test/java/<pkg>/pages/` and the markup |
+| `.mcp.json` | The Playwright MCP server (`npx @playwright/mcp@latest`) |
+| `build.gradle.kts`, `settings.gradle.kts`, `gradlew` | Java 21 toolchain (foojay downloads one if missing), JUnit 5.14, Cucumber 7.34, Playwright 1.65; `./gradlew run`, `./gradlew playwright --args="show-trace ..."` |
+| `src/main/java/<pkg>/App.java` | The placeholder app: the JDK's `com.sun.net.httpserver` serving `src/main/resources/public/` (a counter page) on 8080, or a free port for the tests |
+| `src/test/java/<pkg>/` | `RunStoriesTest` (plays `tests/stories/*.feature`), `steps/` (hooks: the app on a free port, one Chromium, a traced context per scenario), `pages/CounterPage`, `support/BasePlaywrightTest` (JUnit 5 `TestWatcher`, same traces) with `HomePageTest`, and `AppTest` |
+| `docker-test.sh` | `./gradlew test` in `mcr.microsoft.com/playwright/java:v<version>-noble`, the version read from `build.gradle.kts`; a Gradle cache for the container runs in `~/.cache/<slug>-gradle` |
+| `docs/design.md` → `docs/make-design-doc.js` | The js type's design-doc generator, counting JUnit tests from `build/test-results/` (Node on the host) |
+
+A failed story or test keeps its Playwright trace in `build/traces/<name>.zip` (Gradle
+prints `trace: ...` for each); passing ones leave none, and each run starts with the
+folder empty.
+
 ## Adding a project type
 
 Make `template/<type>/` with a one-line `TYPE` description, optional `NEXT` steps (printed
 after init, `__DEST__` is the folder), its own `CLAUDE.md` (with `## ... The orchestra` and
 `@.claude/orchestra.md`), `.claude/settings.json`, `.claude/orchestra.env` (`TEST_CMD`,
 `QUICK_TEST_CMD`, `WORKER_BASH`), a `docker-test.sh` and a placeholder app whose tests
-pass. A file in the type wins over a common file at the same path. Add its scenarios to
+pass. A file in the type wins over a common file at the same path; `__package__` and
+`__pkgpath__` give a Java-style package where a type needs one. Add its scenarios to
 `test-kit.sh`; `--full` picks the new type up by itself.
 
 ## Assumptions to revisit per project

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Runs the tests inside Playwright's own Java image (Chromium and its system libraries
+# already in it), whose version follows playwrightVersion in build.gradle.kts.
+#   ./docker-test.sh                          the full run: ./gradlew test
+#   ./docker-test.sh --tests '*HomePage*'     options go to ./gradlew test
+#   ./docker-test.sh -DtestUser="Kim Lee"     ... including the test user
+#   ./docker-test.sh ./gradlew run            or any other command in the container
+# Mounts only this worktree, so several worktrees can test at once, and a Gradle cache kept
+# for the container runs (~/.cache/__project__-gradle, or GRADLE_CACHE=<dir>), so the
+# dependencies and the Java 21 toolchain download once. Results land in build/, owned by you.
+set -eu
+cd "$(dirname "$0")"
+PW=$(sed -nE 's/^val playwrightVersion = "([^"]+)".*/\1/p' build.gradle.kts)
+[ -n "$PW" ] || { echo "No playwrightVersion line in build.gradle.kts" >&2; exit 2; }
+IMAGE=mcr.microsoft.com/playwright/java:v$PW-noble
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "Pulling $IMAGE (first run only, a few minutes)..." >&2
+  docker pull -q "$IMAGE" >&2
+fi
+CACHE=${GRADLE_CACHE:-$HOME/.cache/__project__-gradle}; mkdir -p "$CACHE"
+CMD=(./gradlew test --console=plain "$@"); [ $# -gt 0 ] && [[ $1 != -* ]] && CMD=("$@")
+TTY=; [ -t 1 ] && TTY=-t
+# --no-daemon: the container goes when the run ends, so a daemon would only cost memory.
+exec docker run --rm --init $TTY --ipc=host --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp -e GRADLE_USER_HOME=/gradle -e GRADLE_OPTS=-Dorg.gradle.daemon=false \
+  -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+  -v "$PWD:/work" -v "$CACHE:/gradle" -w /work "$IMAGE" "${CMD[@]}"

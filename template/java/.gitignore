@@ -1,0 +1,18 @@
+# Gradle's output and caches (test reports, traces of failed tests)
+build/
+.gradle/
+# intermediate file from docs/make-design-doc.js
+docs/*.fodt
+# personal Claude Code settings for this checkout
+.claude/settings.local.json
+# the swarm scripts' logs
+tests/out/
+# editor and OS clutter
+.idea/
+*.iml
+.vscode/
+out/
+.DS_Store
+Thumbs.db
+*~
+.~lock.*#
