@@ -1,0 +1,151 @@
+# __PROJECT__: working rules for Claude
+
+**Project type: Java** (a Java 21 web app built with Gradle, tested in Chromium with
+Playwright for Java through Cucumber-JVM stories on JUnit 5), started from the Claude
+starter kit. Package `__package__`.
+
+Several Claude sessions may work on this repo at the same time, locally or in the cloud.
+Every request follows the same workflow so they never collide and the owner always gets
+the same kind of result. The main session conducts it with a team of subagents
+("The orchestra", at the end): it hands each step to the agent named there.
+
+## 0. The request workflow
+
+1. **Branch.** Every request gets its own branch from `main` (and, locally, its own
+   worktree; see section 1). Name it after the request: `git worktree add
+   ../__project__-<task> -b <task> main`.
+2. **Story first.** Before any code, write the request as a Gherkin story in
+   `tests/stories/<task>.feature`, in the words a user would use. Show it to the owner and
+   **wait for their OK**. Commit it on the branch as "Story: <name> (awaiting approval)".
+   The `/story-first` skill does this.
+3. **Implement** until the story and everything else passes: `./gradlew test
+   -Dcucumber.filter.name="<regex>"` (one story) or `./gradlew test --tests '<Class>'` (one
+   JUnit class) while working, `./gradlew test` after each change.
+4. **Full run.** `./docker-test.sh` (no options) must exit 0 before you hand anything back.
+5. **Design doc.** Regenerate it (section 4) so it matches the build; the owner prefers
+   OpenDocument (`.odt`) over Word or PDF.
+6. **Merge to `main` locally**, re-run the full tests there.
+7. **Show the app**: `./gradlew run` serves it on http://localhost:8080/; tell the owner
+   how to try it (a Java server can't be published as a claude.ai artifact).
+8. **Push only after the owner says so.** The settings deny `git push` outright: the
+   owner pushes, or lifts the rule for that one push.
+   The `/ship-it` skill does steps 4 to 7.
+
+Who does each step: `story-writer` (2), `planner` then `implementer`, `designer` (page
+objects), or the swarm scripts (3), `test-runner` (3, 4, 6), `reviewer` before every merge,
+`doc-writer` (5). The main session keeps steps 1, 6 to 8 and every word to the owner.
+
+## 1. One task = one git worktree + branch
+
+- Start each task in its own worktree beside the main checkout, on a new branch from
+  `main` (or the EnterWorktree tool / `claude --worktree`), then work only inside it.
+  In a cloud session the container is already private to the task: a branch is enough.
+- Never edit files in another worktree or in the main checkout itself unless asked:
+  another session may own it. `git worktree list` shows what exists.
+- Never use bare `git stash` / `git stash pop`: the stash is shared between worktrees.
+  Set work aside with a WIP commit instead.
+- To hand unpushed work to another session, write a bundle:
+  `git bundle create <shared-folder>/<task>.bundle origin/main..<task>`.
+
+## 2. Build and test with Gradle
+
+- `./gradlew test` runs everything: the stories in `tests/stories/*.feature` (Cucumber-JVM,
+  through `RunStoriesTest`) and the JUnit 5 tests in `src/test/java/`. The tests start the
+  app themselves on a free port (`TestApp`) and drive one headless Chromium (`Browsers`).
+- `./docker-test.sh` runs the same inside Playwright's Java image
+  (`mcr.microsoft.com/playwright/java`, the version in `build.gradle.kts`), mounting only
+  this worktree; options go to `./gradlew test`, and any other command runs in the
+  container (`./docker-test.sh ./gradlew run`). It is the full run before handing back.
+  Without Docker (cloud sessions), use `./gradlew test` on the host and say that you did.
+- Narrow while working: `./gradlew test -Dcucumber.filter.name="greets"` for one
+  scenario, `./gradlew test --tests '*HomePageTest'` for one JUnit class. Exit code 0 =
+  all passed.
+- **Save tokens on output.** Gradle prints only the failed tests, each with its assertion
+  and Playwright's call log, then `trace: build/traces/<test>.zip` for each failure. The
+  full report is `build/reports/tests/test/index.html`; don't read it unless asked.
+- **Traces, not screenshots.** Every test is traced; the trace is kept only when the test
+  fails, in `build/traces/<scenario-or-test>.zip`, and the folder is emptied at the start of
+  each run. Open one with `./gradlew playwright --args="show-trace build/traces/<name>.zip"`.
+- **The test user.** Tests never name a user in code: they take it from
+  `TestUser.name()`, which reads `-DtestUser` (`./gradlew test -DtestUser="Kim Lee"`;
+  the default is Ada Okafor).
+- New feature → new story in `tests/stories/*.feature` (see `tests/README.md`), with step
+  definitions in `src/test/java/__pkgpath__/steps/`.
+- A new library goes in `build.gradle.kts` (Maven Central). When Playwright's version
+  changes, `docker-test.sh` follows it to the matching image by itself.
+
+## 3. Commit on the branch; ask before anything leaves the machine
+
+- Commit finished, tested work on the task branch. Commit only your own task's files.
+- Do not push, and do not merge into `main`, unless the owner asks. When asked to merge:
+  merge the branch into `main`, re-run `./docker-test.sh` there, then remove the worktree
+  (`git worktree remove`) and delete the branch.
+- If a hook insists on a particular commit identity (cloud sessions sign commits as
+  Claude), set it repo-locally with `git config user.name/user.email`, never globally.
+
+## 4. The design document
+
+- `docs/design.md` is the source: plain Markdown (headings, paragraphs, `-` bullets,
+  `|` tables, `**bold**`, `*italic*`, `` `code` ``). Keep it describing what the build
+  actually does, in present tense.
+- `{{name}}` placeholders are filled in at build time: `{{date}}`, `{{unitTests}}` (the
+  JUnit tests of the last run, from `build/test-results/`), `{{stories}}` (the scenarios
+  in `tests/stories/`), plus anything `docs/design-data.js` exports, if it exists.
+- Build: `node docs/make-design-doc.js` after a full run (Node on the host). It writes
+  `docs/<Project-Name>-design.fodt`, and an `.odt` when LibreOffice (`soffice`) is present;
+  otherwise `soffice --headless --convert-to odt --outdir docs docs/*-design.fodt`.
+
+## 5. Java rules
+
+- **Page objects.** Steps and tests reach the page only through page objects in
+  `src/test/java/__pkgpath__/pages/` (one class per page or part of a page, such as
+  `CounterPage`). **Only the `designer` changes page objects.** Anyone else who needs a new
+  locator or action asks for it, as for a contract change.
+- **Locators** by what the user sees: `getByRole`, `getByLabel`, `getByText`, and
+  `getByTestId` (`data-testid`) where nothing visible names the element. Never XPath, and
+  no CSS chains that follow the markup's structure.
+- **No waiting by the clock.** Never `Thread.sleep` or fixed timeouts: Playwright's
+  `assertThat(locator)...` and actions wait by themselves.
+- **No fixed users**: take the user from `TestUser.name()` (`-DtestUser`).
+- **Every test asserts** something a user would notice; an empty test or one that can't
+  fail is a bug.
+- **Verify** with the narrowest Gradle run first (`./gradlew test --tests '<Class>'` or
+  `-Dcucumber.filter.name=...`), then `./gradlew test`, then `./docker-test.sh`.
+- The app serves `src/main/resources/public/` with the JDK's HTTP server (`App.java`).
+  Text the user sees never reads "null", "undefined", "NaN" or an object's `toString`.
+- Comments say why, in full sentences.
+
+## 6. Review checklist
+
+The `reviewer` (and the headless reviewer of `./review-swarm.sh`, which reads this file
+too) rejects a diff that has:
+
+- `Thread.sleep`, a fixed timeout, or waiting in a loop instead of Playwright's
+  auto-waiting assertions;
+- an XPath or structural CSS locator, or a locator written outside `pages/`;
+- a page object changed by anyone but the `designer`'s task;
+- an empty test, a test without an assertion, or one that would pass without the change;
+- a user name, password or other fixed test user in code instead of `TestUser.name()`;
+- a scenario of the story with no step that would fail without the change.
+
+## 7. The agents in a Java project
+
+The agents in `.claude/agents/` are the same for every project type; this is what their
+jobs mean here.
+
+- `story-writer`: stories in `tests/stories/`, reusing the steps in
+  `src/test/java/__pkgpath__/steps/`.
+- `planner`: the contract also fixes the page-object methods the steps will call, and
+  gives `pages/` to the designer's task.
+- `implementer`: Java in `src/main/java/` and steps/tests in `src/test/java/`, never
+  `pages/`; it verifies with `./gradlew test --tests ...` or `-Dcucumber.filter.name=...`.
+- `designer`: the page objects (only it changes them), the markup and CSS in
+  `src/main/resources/public/`, and accessible names, labels and test ids for locators.
+- `test-runner` (Haiku): runs `./gradlew test` (or `./docker-test.sh`) and reports only
+  the failed tests, each assertion message in a line or two, and the `trace:` paths.
+- `reviewer`: section 6 is its Java checklist.
+- `doc-writer`: section 4.
+
+## 8. The orchestra
+
+@.claude/orchestra.md
