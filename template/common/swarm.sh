@@ -62,25 +62,29 @@ run_job() {
   wt=$(worktree_for "$name")
   git worktree add -q -b "swarm/$name" "$wt" "$BASE"
   claim_task "$wt" "$id"
+  post_issue "$id" "Started: a $model worker on branch \`swarm/$name\` (local worktree, not pushed)."
   ( cd "$wt" && run_worker "$model" "$(task_prompt "$id")" ) > "$OUT/$name.json" 2> "$OUT/$name.err" || true
 }
 
-pids=() names=()
+pids=() names=() taskof=()
 for job in "${jobs_[@]}"; do
   IFS='|' read -r id model name <<< "$job"
   while [ "$(jobs -rp | wc -l)" -ge "$MAX_PARALLEL" ]; do wait -n || true; done
   echo "start: $name on $model in $(worktree_for "$name")"
   run_job "$id" "$model" "$name" &
-  pids+=($!) names+=("$name")
+  pids+=($!) names+=("$name") taskof+=("$id")
 done
 for p in "${pids[@]}"; do wait "$p" || true; done
 
 echo
 total=0
-for name in "${names[@]}"; do
+for i in "${!names[@]}"; do
+  name=${names[$i]}
   status=$(worker_status "$name" "$BASE")
   cost=$(jq -r '.total_cost_usd // 0' "$OUT/$name.json" 2>/dev/null || echo 0)
   total=$(awk -v a="$total" -v b="$cost" 'BEGIN { printf "%.4f", a + b }')
   printf '%-8s %s  ($%.4f)\n' "$status" "$name" "$cost"
+  words=$(jq -r '.result // empty' "$OUT/$name.json" 2>/dev/null | head -c 600)
+  post_issue "${taskof[$i]}" "$(printf 'Worker on `swarm/%s`: **%s** ($%.4f).\n\n%s' "$name" "$status" "$cost" "${words:+> ${words//$'\n'/$'\n'> }}")"
 done
 echo "total cost: \$$total. Next: ./review-swarm.sh $PLAN"
