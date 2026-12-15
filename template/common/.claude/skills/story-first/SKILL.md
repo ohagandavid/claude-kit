@@ -6,6 +6,8 @@ description: Start a new request in this repo - make its branch, write the Gherk
 # Story first
 
 Use this at the start of every new request (feature, change or fix) in this repo.
+The main session makes the branch (step 2) and hands steps 1, 3 and 4 to the `story-writer`
+subagent; it shows the owner the result itself (step 5).
 
 1. Read `CLAUDE.md`, `tests/README.md` and the existing `tests/stories/*.feature` files, so
    the new story reuses known steps and the same voice.
@@ -23,5 +25,6 @@ Use this at the start of every new request (feature, change or fix) in this repo
 4. Commit it alone on the branch: `Story: <feature name> (awaiting approval)`.
 5. Show the owner the whole story (paste it, or attach the file), list the choices you
    made, and **stop**. Do not write implementation code until they approve or amend it.
-6. After approval: implement, run `./docker-test.sh --story "<regex>"` while working and
+6. After approval: hand the story to the `planner` subagent and build as `.claude/orchestra.md`
+   says. For a small change without a plan: implement, run `./docker-test.sh --story "<regex>"` while working and
    `./docker-test.sh --quick` after each change, then continue with `/ship-it`.

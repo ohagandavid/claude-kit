@@ -1,0 +1,92 @@
+# Shared by swarm.sh and review-swarm.sh (sourced, not run). Needs bash 4.3+, git, jq and
+# Claude Code (claude). HERE is the top of the worktree the script was started in.
+
+die() { echo "$*" >&2; exit 2; }
+command -v jq >/dev/null || die "jq is needed (apt install jq)."
+
+# Settings: the environment wins over .claude/orchestra.env, which wins over these defaults.
+swarm_settings() {
+  local line key
+  if [ -f "$HERE/.claude/orchestra.env" ]; then
+    while IFS= read -r line; do
+      case $line in ''|'#'*) continue ;; esac
+      key=${line%%=*}
+      [ -n "${!key+x}" ] || eval "$line"
+    done < "$HERE/.claude/orchestra.env"
+  fi
+  : "${TEST_CMD:=./run-tests.sh}" "${QUICK_TEST_CMD:=$TEST_CMD}" "${WORKER_BASH:=}"
+  : "${WORKER_MODEL:=sonnet}" "${REVIEW_MODEL:=opus}" "${MAX_PARALLEL:=3}" "${MAX_TURNS:=15}"
+  : "${MAX_REVIEWS:=2}" "${BEST_OF_MODELS:=sonnet opus}" "${CLAUDE:=claude}"
+  OUT=$HERE/tests/out/swarm
+}
+swarm_settings
+
+swarm_load_plan() {
+  PLAN=$1
+  [ -f "$PLAN" ] || die "No plan at $PLAN (the planner writes docs/plans/<task>.json)."
+  jq -e '.tasks | type == "array" and length > 0' "$PLAN" >/dev/null 2>&1 || die "$PLAN has no tasks."
+  jq -e '[.tasks[].id] | length == (unique | length)' "$PLAN" >/dev/null || die "$PLAN has two tasks with one id."
+  SPEC=$(jq -r '.spec // empty' "$PLAN")
+}
+plan_ids() { jq -r '.tasks[].id' "$PLAN"; }
+plan_has() { jq -e --arg id "$1" 'any(.tasks[]; .id == $id)' "$PLAN" >/dev/null; }
+plan_task() { jq -r --arg id "$1" ".tasks[] | select(.id == \$id) | $2" "$PLAN"; }
+contract_files() { jq -r '.contract // [] | .[]' "$PLAN"; }
+
+# A task has merged when its merge commit is on the current branch.
+task_merged() { git log --format=%s HEAD | grep -qxF "Swarm merge: $1"; }
+
+# Worktrees sit beside this one: ../<this folder>-swarm-<name>.
+worktree_for() { echo "$(dirname "$HERE")/$(basename "$HERE")-swarm-$1"; }
+
+# Does a path belong to the task? An owned path ending in / owns everything under it.
+owns_path() {
+  local id=$1 path=$2 o
+  while IFS= read -r o; do
+    [ -n "$o" ] || continue
+    if [ "$path" = "$o" ] || { [ "${o%/}" != "$o" ] && [ "${path#"$o"}" != "$path" ]; }; then return 0; fi
+  done < <(plan_task "$id" '.owns // [] | .[]')
+  return 1
+}
+
+# The worker's whole brief: the task, its files, the spec with the contract, and the rules
+# (the implementer agent's own instructions, so the two never drift apart).
+task_prompt() {
+  local id=$1
+  printf 'Your task, "%s" (id %s), from the plan %s:\n\n%s\n\n' \
+    "$(plan_task "$id" '.title // .id')" "$id" "$PLAN" "$(plan_task "$id" '.prompt')"
+  printf 'Files you own (change only these): %s\n' "$(plan_task "$id" '.owns // [] | join(", ")')"
+  printf 'Files to read first: %s\n' "$(plan_task "$id" '.reads // [] | join(", ")')"
+  printf 'Read-only contract: %s\n' "$(jq -r '.contract // [] | join(", ")' "$PLAN")"
+  [ -n "$SPEC" ] && printf 'Spec: %s\n' "$SPEC"
+  printf '\nTest while working with: %s (narrow it to your story where it allows), and %s before you finish.\n' "$QUICK_TEST_CMD" "$QUICK_TEST_CMD"
+  printf 'Commit your work before you finish (git add <your files> && git commit -m "...").\n'
+}
+
+# Runs one headless worker in the current directory and prints Claude Code's JSON result.
+#   run_worker <model> <prompt>
+run_worker() {
+  local model=$1 prompt=$2 rules
+  rules=$(awk 'f > 1; /^---$/ { f++ }' "$HERE/.claude/agents/implementer.md" 2>/dev/null)
+  local tools="Read,Glob,Grep,Edit,Write,Bash(git add:*),Bash(git commit:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
+  [ -n "$WORKER_BASH" ] && tools+=",$WORKER_BASH"
+  "$CLAUDE" -p "$prompt" --model "$model" --max-turns "$MAX_TURNS" --output-format json \
+    --append-system-prompt "$rules" \
+    --allowedTools "$tools" \
+    --disallowedTools "Bash(git push:*),Bash(git reset:*),Bash(git branch -D:*),Bash(git worktree:*),Bash(git checkout:*),Bash(git switch:*)"
+}
+
+# done: the worker committed and said DONE; stopped: it ran out of turns or said STOPPED;
+# failed: no commit, or Claude Code itself failed.
+worker_status() {
+  local name=$1 base=$2 f=$OUT/$1.json ahead
+  ahead=$(git rev-list --count "$base..swarm/$name" 2>/dev/null || echo 0)
+  if ! jq -e . "$f" >/dev/null 2>&1; then echo failed; return; fi
+  if [ "$(jq -r '.subtype // ""' "$f")" = error_max_turns ] || jq -r '.result // ""' "$f" | grep -q '^STOPPED'; then
+    echo stopped
+  elif [ "$ahead" -gt 0 ] && [ "$(jq -r '.is_error // false' "$f")" = false ]; then
+    echo done
+  else
+    echo failed
+  fi
+}

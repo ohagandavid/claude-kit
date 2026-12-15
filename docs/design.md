@@ -1,0 +1,62 @@
+# Claude Starter Kit
+> Project types and an orchestra of Claude agents, {{date}}
+
+[[toc]]
+
+## What the kit does
+
+The kit starts a new project with the owner's habits already in place: a branch per request, a Gherkin story approved before any code, tests in Docker, a generated OpenDocument design document, a local merge and nothing pushed without the owner's say-so. It now also picks the kind of project and fills in the project's Claude Code setup, so the main session conducts a team of agents instead of doing every job itself.
+
+## Picking the project type
+
+`./init.sh --type <type> <folder> "<Name>" [slug]` makes a project of that type. `./init.sh --list-types` prints one line per type, such as `js  JavaScript/HTML in the browser, no build step`. Without `--type` the kit asks `Project type? [js]` in a terminal, and makes a `js` project when nobody is there to answer (a script, a remote session). An unknown type is refused before any folder is made.
+
+Table: How the template is laid out
+| Folder | Holds |
+| --- | --- |
+| `template/common/` | What every type shares: six agents, the conductor's guide, the swarm library and scripts, the story-first and ship-it skills |
+| `template/js/` | The JavaScript/HTML type: its `TYPE` line, `NEXT` steps, `CLAUDE.md`, settings, `orchestra.env`, the designer agent, the test harness and the placeholder app |
+
+`init.sh` copies common first and the type on top; a type's file wins over a common file at the same path. As before, a file already in the folder is never overwritten; it is listed under "Already there" for a hand merge, so an existing repo keeps its own `CLAUDE.md` and agents.
+
+## The orchestra
+
+The main session is the conductor: it keeps the conversation with the owner and hands each step to a subagent on the model that suits it. Opus thinks where a mistake is expensive, Sonnet writes, Haiku does the high-volume work.
+
+Table: The agents every new project gets
+| Agent | Model | Job |
+| --- | --- | --- |
+| `story-writer` | Sonnet | The Gherkin story, committed alone; stops for the owner's OK |
+| `planner` | Opus | The architect: spec, contract and task graph in `docs/plans/`; writes nothing else |
+| `implementer` | Sonnet | One task in its own worktree (`isolation: worktree`), only the files it owns, at most 3 tries |
+| `designer` | Sonnet | Looks and screens for the js type: diffs, look claims, accepting screens |
+| `test-runner` | Haiku | QA: runs the tests and reports only failures, in a few lines |
+| `reviewer` | Opus | Reads each diff against the story and contract; answers with JSON; never edits |
+| `doc-writer` | Haiku | Brings the design document up to date from the final diff |
+
+The project's `CLAUDE.md` names the type, says which agent takes each step of the request workflow, and imports the conductor's guide, `.claude/orchestra.md`. The settings let Claude run the tests, the swarm scripts, node, jq and everyday git without asking; they still ask before `git push`, `reset --hard` and `branch -D`, and block force-pushes and bare `git stash`.
+
+## Contracts first
+
+After the owner approves a story, the planner writes two files. `docs/plans/<task>.md` is the spec: the goal, the **contract** (every function, element id, event and data shape the tasks share, fixed before anyone codes), one section per task and the risks. `docs/plans/<task>.json` is the task graph the scripts read: per task an `id`, the files it `owns` (each file has exactly one owner; a path ending in `/` owns a folder), the few files it `reads`, the tasks it must come `after`, and its `prompt`. Only the planner changes the contract.
+
+## Swarming
+
+`./swarm.sh docs/plans/<task>.json` starts every ready task (all its `after` tasks merged) as a headless `claude -p` worker: Sonnet, at most 3 at once, 15 turns each, in its own worktree `../<folder>-swarm-<id>` on branch `swarm/<id>` from the task branch. A worker's prompt holds only its task, the files it owns and reads, and the contract; its rules are the implementer agent's own text. It may read, edit, run the project's tests and commit, and nothing else. Each result and cost lands in `tests/out/swarm/<id>.json`, and the run ends with a line per task (done, stopped or failed) and the total cost.
+
+`./review-swarm.sh docs/plans/<task>.json` then gates each branch, one at a time:
+
+- files outside the task's ownership, or the contract, are rejected with no model asked;
+- otherwise an Opus reviewer reads the diff against the spec and answers `{"approved": ..., "reason": ...}` (Claude Code's structured output);
+- an approved branch is merged without committing, the full tests run, and the merge is committed as `Swarm merge: <id>` only if they pass; otherwise it is undone with `git merge --abort`;
+- a rejection goes back to a worker in that worktree with the reason, at most twice; then the branch is left for the owner with every reason in `tests/out/swarm/<id>.review`.
+
+`./swarm.sh --best-of 2 <plan> <id>` races a stubborn task on Sonnet and Opus; the review keeps the first racer that passes and removes the other's worktree, keeping its branch for the owner. Nothing in the scripts resets, force-deletes or pushes a branch. `.claude/orchestra.env` holds the type's test commands; the environment overrides them and the models, caps and parallelism.
+
+## Where this came from
+
+The roles, contracts first, a worktree per worker, file ownership checked before any model is asked, a reviewer giving a JSON verdict, merging one at a time with the full tests, and the retry caps follow the owner's Google AI Mode research on swarming a coding project with several models. The kit differs in three ways: every model is Claude (the reviewer differs from the coder by model, not by vendor), it uses Claude Code's own headless mode and subagents rather than CrewAI or LangGraph, and a failed merge is never undone by rewriting history.
+
+## Testing the kit
+
+`./test-kit.sh` plays the story `tests/stories/orchestra-js.feature` against `init.sh` and the swarm scripts in temporary folders, with a stand-in for Claude Code that logs its arguments and acts out workers and reviewers (writing, straying, breaking tests, running out of turns, being rejected), so no model is called. `./test-kit.sh --full` also makes a project of each type and runs its full Docker test run. The scripts were also run once for real: a one-task plan swarmed, reviewed and merged by Haiku for two cents.

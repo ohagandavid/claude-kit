@@ -4,6 +4,9 @@
     "allow": [
       "Bash(./docker-test.sh:*)",
       "Bash(./run-tests.sh:*)",
+      "Bash(jq:*)",
+      "Bash(./review-swarm.sh:*)",
+      "Bash(./swarm.sh:*)",
       "Bash(npm ci)",
       "Bash(node:*)",
       "Bash(git status:*)",

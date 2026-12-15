@@ -5,7 +5,9 @@ description: Finish an approved, implemented request - full tests, regenerate th
 
 # Ship it (locally)
 
-Run this when the story for the current branch is approved and implemented.
+Run this when the story for the current branch is approved and implemented. Hand the test
+runs to the `test-runner` subagent, a last look at the whole branch to `reviewer`, and the
+design doc (step 2) to `doc-writer`; the main session merges and reports.
 
 1. **Full run** on the task branch: `./docker-test.sh` must exit 0. If Docker can't
    build here, use the host fallback in `CLAUDE.md` section 2 and say so. Fix failures,
