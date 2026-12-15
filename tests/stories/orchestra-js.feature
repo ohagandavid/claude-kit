@@ -33,7 +33,7 @@ Feature: Start a JavaScript/HTML project with a ready orchestra of Claude agents
   Scenario: The new project comes with its orchestra of subagents
     Given a JavaScript/HTML project made by the kit
     Then its .claude/agents folder holds these subagents on these models:
-      | agent        | model  | job                                                         |
+      | agent        | model  | job                                                           |
       | planner      | opus   | the architect: turns an approved story into a plan of tasks   |
       | story-writer | sonnet | writes the Gherkin story for a request and stops for the OK  |
       | implementer  | sonnet | makes one task pass in its own worktree, story first        |
@@ -41,7 +41,7 @@ Feature: Start a JavaScript/HTML project with a ready orchestra of Claude agents
       | test-runner  | haiku  | QA: runs the tests and reports only what failed, briefly     |
       | reviewer     | opus   | reads the diff against the story and CLAUDE.md, edits nothing |
     And each subagent has a name, a description saying when to use it, a model and its tools
-    And the reviewer and the planner can read but not edit files
+    And the reviewer can read but not edit files, and the planner writes only its plan
 
   Scenario: The planner writes the contract before anyone codes
     Given a JavaScript/HTML project made by the kit
