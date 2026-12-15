@@ -4,6 +4,9 @@
 #   ./init.sh --list-types
 # The folder may be new or an existing repo; files already there are never overwritten
 # (they are listed so you can merge by hand). slug defaults to the name in lower-case-kebab.
+# In the template, __PROJECT__ becomes the name, __project__ the slug, __package__ a Java
+# package made from the slug (orchestra-demo -> orchestra.demo), and __pkgpath__ (in a path
+# or in text) that package's folders (orchestra/demo).
 # Without --type the kit asks in a terminal, and makes a js project when nobody can answer.
 set -eu
 KIT=$(cd "$(dirname "$0")" && pwd)/template
@@ -18,7 +21,7 @@ list_types() {
     if [ -f "$d/TYPE" ]; then printf '%s  %s\n' "$(basename "$d")" "$(head -n1 "$d/TYPE")"; fi
   done
 }
-usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 TYPE=
 args=()
@@ -36,6 +39,20 @@ done
 [ ${#args[@]} -ge 2 ] || usage
 DEST=${args[0]} NAME=${args[1]}
 SLUG=${args[2]:-$(printf '%s' "$NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')}
+
+# A Java package from the slug: one name per word, made a legal identifier.
+JAVA_KEYWORDS=" abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for goto if implements import instanceof int interface long native new null package private protected public return short static strictfp super switch synchronized this throw throws transient true try void volatile while var record yield sealed permits "
+java_package() {
+  local seg out='' IFS=.
+  for seg in $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/./g'); do
+    [ -n "$seg" ] || continue
+    case $seg in [0-9]*) seg=_$seg ;; esac
+    case $JAVA_KEYWORDS in *" $seg "*) seg=${seg}_ ;; esac
+    out=${out:+$out.}$seg
+  done
+  printf '%s' "${out:-app}"
+}
+PACKAGE=$(java_package "$SLUG") PKGPATH=$(java_package "$SLUG" | tr . /)
 
 if [ -z "$TYPE" ]; then
   if [ -t 0 ]; then
@@ -66,14 +83,15 @@ for layer in common "$TYPE"; do
 done
 
 skipped=()
-while IFS= read -r rel; do
-  f=${from[$rel]}
+while IFS= read -r src; do
+  f=${from[$src]}
+  rel=${src//__pkgpath__/$PKGPATH}
   if [ -e "$DEST/$rel" ]; then skipped+=("$rel"); continue; fi
   mkdir -p "$(dirname "$DEST/$rel")"
   cp -p "$f" "$DEST/$rel"
   # name the project in text files (the lockfile holds only the slug)
   if grep -Iq . "$DEST/$rel" 2>/dev/null; then
-    sed -i.bak -e "s/__PROJECT__/$(printf '%s' "$NAME" | sed 's/[\/&]/\\&/g')/g" -e "s/__project__/$SLUG/g" "$DEST/$rel" && rm -f "$DEST/$rel.bak"
+    sed -i.bak -e "s/__PROJECT__/$(printf '%s' "$NAME" | sed 's/[\/&]/\\&/g')/g" -e "s/__project__/$SLUG/g" -e "s/__package__/$PACKAGE/g" -e "s#__pkgpath__#$PKGPATH#g" "$DEST/$rel" && rm -f "$DEST/$rel.bak"
   fi
 done < <(printf '%s\n' "${!from[@]}" | sort)
 
