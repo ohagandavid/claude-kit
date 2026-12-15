@@ -313,7 +313,7 @@ if [ "${1:-}" = --full ]; then
     d=$TMP/full-$t
     init --type "$t" "$d" "Full $t" >/dev/null
     (cd "$d" && git add -A && git commit -qm start) >/dev/null
-    if (cd "$d" && env -u TEST_CMD -u QUICK_TEST_CMD ./docker-test.sh > "$TMP/full-$t.log" 2>&1); then ok; tail -n 8 "$TMP/full-$t.log"
+    if (cd "$d" && BASELINES=$TMP/baselines-$t env -u TEST_CMD -u QUICK_TEST_CMD ./docker-test.sh > "$TMP/full-$t.log" 2>&1); then ok; tail -n 8 "$TMP/full-$t.log"
     else bad "./docker-test.sh failed:"; tail -n 30 "$TMP/full-$t.log"; fi
   done
 fi
