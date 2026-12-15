@@ -50,6 +50,8 @@ Nothing resets, force-deletes or pushes.
 
 Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Write before it happens: an implementer or designer claims its task (`.claude/own-task.sh <plan> <task-id>`, or `--files a,b`) and may then edit only that task's files, never the contract; the planner keeps to `docs/plans/`, the story-writer to `tests/stories/`, the doc-writer to `docs/`; swarm workers are claimed by `swarm.sh`; the main session is free unless it claims a task.
 
+Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (after the owner's OK) publishes a plan's tasks as issues plus a tracking issue; the swarm scripts then comment on progress and reviews, and merge commits say `Closes #N`. Nothing pushes; without a remote or `gh` everything stays local.
+
 ## Built to keep Claude's token use down
 
 - Test output Claude reads is quiet: a passing full run is about 5 lines instead of hundreds.
