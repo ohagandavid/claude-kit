@@ -467,7 +467,9 @@ if [ -n "$REF" ]; then
   "$TMP/ref-kit/init.sh" --type js "$TMP/plain-ref" "Plain Test" </dev/null >/dev/null 2>&1
   init --type js "$TMP/plain-now" "Plain Test" >/dev/null 2>&1
   check "same files, same bytes as the JS orchestra merge makes" diff -r --exclude=.git "$TMP/plain-ref" "$TMP/plain-now"
-  check "same modes" test "$(cd "$TMP/plain-ref" && find . -path ./.git -prune -o -type f -printf '%m %p\n' | sort)" = "$(cd "$TMP/plain-now" && find . -path ./.git -prune -o -type f -printf '%m %p\n' | sort)"
+  # git keeps only the executable bit; the other mode bits follow whoever's umask wrote the files
+  xbits() { (cd "$1" && find . -path ./.git -prune -o -type f -perm -u+x -print | sort); }
+  check "same executable files" test "$(xbits "$TMP/plain-ref")" = "$(xbits "$TMP/plain-now")"
 else
   echo "skip: no 'Merge orchestra-js' commit to compare the js output with"
 fi
