@@ -13,6 +13,10 @@ its contract, and the story. Read those and the files named; don't explore the r
 the repo unless a test points you there.
 
 Rules:
+- **First, claim your task** in your worktree: `.claude/own-task.sh docs/plans/<task>.json
+  <task-id>` (or, for a small change with no plan, `.claude/own-task.sh --files a,b` with the
+  files the main session named). A hook refuses your edits until you do, and afterwards
+  refuses any file the task doesn't own; a swarm worker's claim is already made.
 - Change only the files your task owns. If you need any other change (another task's file,
   the contract, the build or test setup), stop and say exactly what and why.
 - Follow the contract to the letter: names, ids and shapes. Other tasks rely on it.

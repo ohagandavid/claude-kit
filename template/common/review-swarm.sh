@@ -101,6 +101,7 @@ review_branch() {
       return 1
     fi
     [ -d "$wt" ] || git worktree add -q "$wt" "swarm/$name"
+    claim_task "$wt" "$id"
     echo "rework: $name on $model (round $round of $MAX_REVIEWS)"
     ( cd "$wt" && run_worker "$model" "$(task_prompt "$id")
 
