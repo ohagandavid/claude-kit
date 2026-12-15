@@ -8,15 +8,42 @@ Lightlag or to games.
 
 ## Use it
 
-    ./init.sh ~/code/my-app "My App"
+    ./init.sh --list-types                        # js  JavaScript/HTML in the browser, no build step
+    ./init.sh --type js ~/code/my-app "My App"
     cd ~/code/my-app && ./docker-test.sh
 
-`init.sh` copies `template/` into the folder (new, or an existing repo: it never overwrites
-a file, it lists the ones it skipped), puts the project's name in, and starts a git repo if
-there isn't one. Then paste `PROJECT-INSTRUCTIONS.md` into the new claude.ai project's
+`init.sh` copies `template/common/` and then `template/<type>/` into the folder (new, or an
+existing repo: it never overwrites a file, it lists the ones it skipped), puts the project's
+name in, and starts a git repo if there isn't one. Without `--type` it asks in a terminal
+and makes a `js` project when nobody can answer (a script). `./test-kit.sh` tests the kit
+itself (`--full` also makes a project of each type and runs its full Docker test run). Then paste `PROJECT-INSTRUCTIONS.md` into the new claude.ai project's
 instructions. The template carries a tiny placeholder app (a counter) whose story, screens,
 unit tests and design doc all pass, so the pipeline is proven before the first real request;
 replace it story first.
+
+## An orchestra in a box
+
+Every new project comes with its Claude Code setup filled in, so the main session conducts
+a team instead of doing everything itself (`.claude/orchestra.md` is the conductor's guide,
+imported by `CLAUDE.md`):
+
+| Agent | Model | Job |
+| --- | --- | --- |
+| `story-writer` | Sonnet | The Gherkin story, then stops for the owner's OK |
+| `planner` | Opus | The architect: spec, contract (shared names, ids, data shapes) and task graph, every file with one owner |
+| `implementer` | Sonnet | One task, in its own worktree, only the files it owns, at most 3 tries |
+| `designer` | Sonnet | Looks and screens (js) |
+| `test-runner` | Haiku | QA: runs the tests, reports only failures |
+| `reviewer` | Opus | Reads each diff against story and contract; JSON verdict; never edits |
+| `doc-writer` | Haiku | The design document from the final diff |
+
+For bigger requests, `./swarm.sh docs/plans/<task>.json` runs the plan's ready tasks side by
+side as headless `claude -p` workers (Sonnet, 3 at once, 15 turns, each in a worktree on
+`swarm/<task-id>`), and `./review-swarm.sh` gates them: files outside a task's ownership are
+rejected without asking a model, an Opus reviewer gives a JSON verdict, approved branches are
+merged one at a time with the full tests run before the merge is committed, and rejections
+go back to the worker at most twice. `--best-of 2` races a stubborn task on Sonnet and Opus.
+Nothing resets, force-deletes or pushes.
 
 ## Built to keep Claude's token use down
 
@@ -32,10 +59,16 @@ replace it story first.
 
 ## What's in the template
 
+`template/common/` (every type): `.claude/agents/` (all but the designer), `.claude/orchestra.md`,
+`.claude/swarm-lib.sh`, the `/story-first` and `/ship-it` skills, `swarm.sh`, `review-swarm.sh`.
+`template/js/` (the JavaScript/HTML type, with its `TYPE` line and `NEXT` steps):
+
 | File | Job |
 | --- | --- |
 | `CLAUDE.md` | The working rules: request workflow, worktree per task, Docker tests and the cloud fallback, commit/merge/push rules, design doc, what an artifact leaves out |
 | `.claude/settings.json` | Lets Claude run the tests, node and everyday git without asking; asks before `git push`, `reset --hard` and `branch -D`; blocks bare `git stash` and force-pushes |
+| `.claude/orchestra.env` | The test commands and the commands a headless worker may run, for the swarm scripts |
+| `.claude/agents/designer.md` | The designer subagent, which knows the screen checks |
 | `.claude/skills/story-first/` | `/story-first`: make the branch, write the story, commit it, stop for approval |
 | `.claude/skills/ship-it/` | `/ship-it`: full run, design doc, merge to main locally, publish the artifact, ask before pushing |
 | `.devcontainer/` | Debian 13 + Node + pinned Cucumber/jsdom/Playwright + Firefox and Chromium (headless shell); also opens as a VS Code dev container |
@@ -48,6 +81,15 @@ replace it story first.
 | `docs/design.md` → `docs/make-design-doc.js` | Markdown design doc with `{{placeholders}}` (test counts, date, and live values from `docs/design-data.js`) and screenshots, turned into a styled `.odt` (via `soffice`) |
 | `.gitignore`, `.dockerignore`, `.nojekyll` | Test output, node_modules, the intermediate .fodt; `.nojekyll` so GitHub Pages serves the repo as-is |
 | `index.html`, `js/main.js`, `style.css` | The placeholder app |
+
+## Adding a project type
+
+Make `template/<type>/` with a one-line `TYPE` description, optional `NEXT` steps (printed
+after init, `__DEST__` is the folder), its own `CLAUDE.md` (with `## ... The orchestra` and
+`@.claude/orchestra.md`), `.claude/settings.json`, `.claude/orchestra.env` (`TEST_CMD`,
+`QUICK_TEST_CMD`, `WORKER_BASH`), a `docker-test.sh` and a placeholder app whose tests
+pass. A file in the type wins over a common file at the same path. Add its scenarios to
+`test-kit.sh`; `--full` picks the new type up by itself.
 
 ## Assumptions to revisit per project
 
