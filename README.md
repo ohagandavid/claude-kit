@@ -48,6 +48,8 @@ merged one at a time with the full tests run before the merge is committed, and 
 go back to the worker at most twice. `--best-of 2` races a stubborn task on Sonnet and Opus.
 Nothing resets, force-deletes or pushes.
 
+Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Write before it happens: an implementer or designer claims its task (`.claude/own-task.sh <plan> <task-id>`, or `--files a,b`) and may then edit only that task's files, never the contract; the planner keeps to `docs/plans/`, the story-writer to `tests/stories/`, the doc-writer to `docs/`; swarm workers are claimed by `swarm.sh`; the main session is free unless it claims a task.
+
 ## Built to keep Claude's token use down
 
 - Test output Claude reads is quiet: a passing full run is about 5 lines instead of hundreds.

@@ -54,6 +54,22 @@ After the owner approves a story, the planner writes two files. `docs/plans/<tas
 
 `./swarm.sh --best-of 2 <plan> <id>` races a stubborn task on Sonnet and Opus; the review keeps the first racer that passes and removes the other's worktree, keeping its branch for the owner. Nothing in the scripts resets, force-deletes or pushes a branch. `.claude/orchestra.env` holds the type's test commands; the environment overrides them and the models, caps and parallelism.
 
+## File ownership inside a session
+
+Every project's settings run a Claude Code hook, `.claude/hooks/own-files.sh`, before each Edit, Write, MultiEdit and NotebookEdit. Claude Code tells the hook which subagent is editing (`agent_type`), and nothing for the main session, so it can hold each player to its part:
+
+Table: What each player may edit
+| Who | May edit |
+| --- | --- |
+| `planner` | Only `docs/plans/` |
+| `story-writer` | Only `tests/stories/` |
+| `doc-writer` | Only `docs/` |
+| `implementer`, `designer` | Nothing until they claim a task; then only its files, never the contract |
+| Swarm workers | Their task's files: `swarm.sh` claims the task in each worktree before the worker starts |
+| The main session, other agents | Anything, unless a task is claimed in that worktree |
+
+A claim is made with `.claude/own-task.sh docs/plans/<task>.json <task-id>`, or `--files a,b` for a change with no plan; on its own the script shows the claim and `--clear` drops it. The claim is kept in git's private folder for the worktree (`git rev-parse --git-path orchestra-task`), so it belongs to one worktree and is never committed. A refused edit comes back to the agent with the reason and the files it may edit. Files outside the project are never checked; a claim naming a plan or task that no longer exists refuses edits with a reason that says how to fix it; without `jq` the hook lets edits through and says ownership is not being checked. The hook does not see shell commands that write files, so the reviewer and `review-swarm.sh` still check every branch before it merges. A real run confirmed it: an implementer subagent that claimed a task was refused `js/main.js` and allowed its own `js/board.js`. Subagent worktrees, which Claude Code puts in `.claude/worktrees/`, are ignored by git in both types.
+
 ## The Java type
 
 A Java project is a small web app on Java 21: `App.java` serves `src/main/resources/public/` with the JDK's own `com.sun.net.httpserver` on port 8080 (`./gradlew run`), or on a free port for the tests. It is built with Gradle (Kotlin DSL, a Java 21 toolchain, the 9.9.4 wrapper committed with its jar) and tested in headless Chromium with Playwright for Java.
