@@ -470,6 +470,7 @@ if [ -n "$REF" ]; then
   "$TMP/ref-kit/init.sh" --type js "$TMP/plain-ref" "Plain Test" </dev/null >/dev/null 2>&1
   init --type js "$TMP/plain-now" "Plain Test" >/dev/null 2>&1
   for f in $mine; do rm -f "$TMP/plain-ref/$f" "$TMP/plain-now/$f"; done
+  find "$TMP/plain-ref" "$TMP/plain-now" -path "*/.git" -prune -o -type d -empty -delete
   check "same files, same bytes as the JS orchestra merge makes" diff -r --exclude=.git "$TMP/plain-ref" "$TMP/plain-now"
   # git keeps only the executable bit; the other mode bits follow whoever's umask wrote the files
   xbits() { (cd "$1" && find . -path ./.git -prune -o -type f -perm -u+x -print | sort); }
