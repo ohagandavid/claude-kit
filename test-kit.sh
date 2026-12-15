@@ -172,7 +172,7 @@ check "c not started" bash -c "! git -C '$D' show-ref -q refs/heads/swarm/c"
 check "branches from the task branch" test "$(git -C "$D" merge-base feature swarm/a)" = "$(git -C "$D" rev-parse feature)"
 check "worker committed" test "$(git -C "$D" rev-list --count feature..swarm/a)" -eq 1
 check "two workers, both sonnet" test "$(grep -c ' sonnet  ' "$FAKE/log")" -eq 2
-check "workers ran at once" test "$(awk '{print int($1)}' "$FAKE/log" | uniq | wc -l)" -eq 1
+check "workers ran at once" awk 'NR == 1 || $1 < lo { lo = $1 } $1 > hi { hi = $1 } END { exit !(hi - lo < 1) }' "$FAKE/log"
 check "15 turns" grep -q -- '--max-turns 15' "$FAKE/log"
 check "headless JSON" grep -q -- '--output-format json' "$FAKE/log"
 check "may commit" grep -qF 'Bash(git commit:*)' "$FAKE/log"
@@ -417,7 +417,7 @@ check "a worktree per ready task" test -d "$D-swarm-a" -a -d "$D-swarm-b"
 check "on swarm/<task-id>" git -C "$D" show-ref -q refs/heads/swarm/a
 check "c waits for a" grep -q 'waiting: c (after a)' <<< "$out"
 check "sonnet workers" test "$(grep -c ' sonnet  ' "$FAKE/log")" -eq 2
-check "at once" test "$(awk '{print int($1)}' "$FAKE/log" | uniq | wc -l)" -eq 1
+check "at once" awk 'NR == 1 || $1 < lo { lo = $1 } $1 > hi { hi = $1 } END { exit !(hi - lo < 1) }' "$FAKE/log"
 check "15 turns" grep -q -- '--max-turns 15' "$FAKE/log"
 check "may run Gradle tests" grep -qF 'Bash(./gradlew test:*)' "$FAKE/log"
 check "may run Playwright" grep -qF 'Bash(./gradlew playwright:*)' "$FAKE/log"
