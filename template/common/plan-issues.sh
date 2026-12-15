@@ -41,16 +41,19 @@ create_or_edit() {
   fi
 }
 
+# codes <task-id> <list>: the list's paths in backticks, comma-separated
+codes() { jq -r --arg id "$1" --arg k "$2" --arg t '`' '.tasks[] | select(.id == $id) | .[$k] // [] | map($t + . + $t) | join(", ")' "$PLAN"; }
 tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
 jq --arg r "$repo" '.issues.repo = $r' "$PLAN" > "$tmp" && cp "$tmp" "$PLAN"
 for id in $(plan_ids); do
   title=$(plan_task "$id" '.title // .id')
   after=$(plan_task "$id" '.after // [] | join(", ")')
+  owns=$(codes "$id" owns) reads=$(codes "$id" reads)
   body=$(cat <<EOF
 $(plan_task "$id" '.prompt')
 
-**Owns** (only these may change): $(plan_task "$id" '.owns // [] | map("`" + . + "`") | join(", "))
-**Reads**: $(plan_task "$id" '.reads // [] | map("`" + . + "`") | join(", ") | if . == "" then "nothing else" else . end)
+**Owns** (only these may change): $owns
+**Reads**: ${reads:-nothing else}
 **After**: ${after:-nothing; it can start at once}
 **Spec and contract**: $(if [ -n "$SPEC" ]; then echo "[\`$SPEC\`]($(link "$SPEC")) (on main once pushed)"; else echo "none"; fi)
 
