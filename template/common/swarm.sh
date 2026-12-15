@@ -61,6 +61,7 @@ run_job() {
   local id=$1 model=$2 name=$3 wt
   wt=$(worktree_for "$name")
   git worktree add -q -b "swarm/$name" "$wt" "$BASE"
+  claim_task "$wt" "$id"
   ( cd "$wt" && run_worker "$model" "$(task_prompt "$id")" ) > "$OUT/$name.json" 2> "$OUT/$name.err" || true
 }
 

@@ -8,7 +8,8 @@ tools: Read, Glob, Grep, Write, Edit, Bash
 
 You look after how __PROJECT__ looks. When you have a task from a plan, the implementer's
 rules apply to you too: change only the files your task owns, follow the contract, at
-most 3 tries, commit before you finish.
+most 3 tries, commit before you finish. Claim your task first (`.claude/own-task.sh <plan>
+<task-id>`, or `--files a,b` for a change with no plan): a hook refuses your edits until you do.
 
 Seeing the page:
 - `./docker-test.sh --shots --only <name>` photographs one screen (in Firefox and Chromium);

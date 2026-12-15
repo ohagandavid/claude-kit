@@ -461,11 +461,16 @@ check "merge undone without a reset" test ! -e "$D/.git/MERGE_HEAD" -a -z "$(git
 check "the full run is the project's Gradle run by default" bash -c "cd '$D' && env -u TEST_CMD bash -c 'HERE=\$PWD; . .claude/swarm-lib.sh; [ \"\$TEST_CMD\" = \"./gradlew clean test --console=plain\" ]'"
 
 scenario "The JavaScript/HTML project is unchanged"
-REF=$(git -C "$KIT" log --format=%H -1 --grep='^Merge orchestra-js' 2>/dev/null)
+# The js output must match the last merge of a feature that changed it on purpose, except for
+# the template files this branch changes (none on main).
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files)' 2>/dev/null)
+mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
   "$TMP/ref-kit/init.sh" --type js "$TMP/plain-ref" "Plain Test" </dev/null >/dev/null 2>&1
   init --type js "$TMP/plain-now" "Plain Test" >/dev/null 2>&1
+  for f in $mine; do rm -f "$TMP/plain-ref/$f" "$TMP/plain-now/$f"; done
+  find "$TMP/plain-ref" "$TMP/plain-now" -mindepth 1 -type d -empty -not -path "*/.git/*" -delete
   check "same files, same bytes as the JS orchestra merge makes" diff -r --exclude=.git "$TMP/plain-ref" "$TMP/plain-now"
   # git keeps only the executable bit; the other mode bits follow whoever's umask wrote the files
   xbits() { (cd "$1" && find . -path ./.git -prune -o -type f -perm -u+x -print | sort); }

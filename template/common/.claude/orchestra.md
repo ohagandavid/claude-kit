@@ -49,8 +49,19 @@ A small change (one file, obvious) needs no plan: story, then one `implementer`,
 
 - **Contracts first.** Only `planner` changes the contract in the spec. Anyone who needs
   it changed tells the main session, which asks `planner` (and the owner, if the story changes).
-- **One owner per file.** A task changes only the files in its `owns`. `review-swarm.sh`
-  rejects any branch that strays before a model is asked; do the same check yourself
+- **One owner per file.** A task changes only the files in its `owns`, and a hook
+  (`.claude/hooks/own-files.sh`) holds every agent to it before each Edit or Write:
+  - an `implementer` or `designer` first claims its task in its worktree,
+    `.claude/own-task.sh docs/plans/<task>.json <task-id>` (or `--files a,b` for a change
+    with no plan); until then its edits are refused, and afterwards any file the task
+    doesn't own, or the contract, is refused with the reason;
+  - `planner` edits only `docs/plans/`, `story-writer` only `tests/stories/`, `doc-writer`
+    only `docs/`;
+  - `swarm.sh` makes each worker's claim before it starts;
+  - the main session is free unless it claims a task itself. `.claude/own-task.sh` shows
+    the claim in a worktree, `--clear` drops it; claims are never committed.
+  The hook doesn't see shell commands that write files, so `review-swarm.sh` still rejects
+  any branch that strays before a model is asked; do the same check yourself
   (`git diff --name-only <task-branch>...<branch>`) for in-session work.
 - **Scoped context.** Give a worker its task, the contract and the files it names, not
   the whole repo or this conversation.

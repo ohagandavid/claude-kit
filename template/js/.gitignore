@@ -13,3 +13,5 @@ Thumbs.db
 .~lock.*#
 __pycache__/
 *.pyc
+# worktrees Claude Code makes for subagents (isolation: worktree)
+.claude/worktrees/

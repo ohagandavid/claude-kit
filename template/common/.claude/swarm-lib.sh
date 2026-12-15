@@ -36,6 +36,9 @@ contract_files() { jq -r '.contract // [] | .[]' "$PLAN"; }
 # A task has merged when its merge commit is on the current branch.
 task_merged() { git log --format=%s HEAD | grep -qxF "Swarm merge: $1"; }
 
+# Holds the worker in a worktree to its task: the ownership hook reads the claim.
+claim_task() { (cd "$1" && .claude/own-task.sh "$PLAN" "$2" >/dev/null); }
+
 # Worktrees sit beside this one: ../<this folder>-swarm-<name>.
 worktree_for() { echo "$(dirname "$HERE")/$(basename "$HERE")-swarm-$1"; }
 
