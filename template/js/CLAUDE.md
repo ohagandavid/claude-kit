@@ -1,8 +1,12 @@
 # __PROJECT__: working rules for Claude
 
+**Project type: JavaScript/HTML** (a browser app in plain HTML/CSS/JS, no build step),
+started from the Claude starter kit.
+
 Several Claude sessions may work on this repo at the same time, locally or in the cloud.
 Every request follows the same workflow so they never collide and the owner always gets
-the same kind of result.
+the same kind of result. The main session conducts it with a team of subagents
+("The orchestra", at the end): it hands each step to the agent named there.
 
 ## 0. The request workflow
 
@@ -23,6 +27,10 @@ the same kind of result.
    files listed in section 5).
 8. **Push only after the owner says so.** Pushing `main` may deploy (GitHub Pages).
    The `/ship-it` skill does steps 4 to 7.
+
+Who does each step: `story-writer` (2), `planner` then `implementer`, `designer`, or the
+swarm scripts (3), `test-runner` (3, 4, 6), `reviewer` before every merge, `doc-writer` (5).
+The main session keeps steps 1, 6 to 8 and every word to the owner.
 
 ## 1. One task = one git worktree + branch
 
@@ -104,8 +112,8 @@ the same kind of result.
 ## 5. Publishing the app as an artifact
 
 - Publish only what the app needs to run. Leave out `tests/`, `docs/`, `.devcontainer/`,
-  `.claude/`, `docker-test.sh`, `run-tests.sh`, `cucumber.js`, `package*.json`, and
-  `CLAUDE.md`.
+  `.claude/`, `docker-test.sh`, `run-tests.sh`, `swarm.sh`, `review-swarm.sh`,
+  `cucumber.js`, `package*.json`, and `CLAUDE.md`.
 - Republish the existing artifact (its link is in project memory) rather than creating a
   new one, unless the owner wants a separate copy to compare.
 
@@ -115,3 +123,7 @@ the same kind of result.
 - Comments say why, in full sentences. Player- or user-facing text gets the same care as
   code: no "undefined", "NaN" or "[object Object]" may ever reach the screen (the screen
   stories check this).
+
+## 7. The orchestra
+
+@.claude/orchestra.md

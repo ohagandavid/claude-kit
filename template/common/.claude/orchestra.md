@@ -1,0 +1,72 @@
+# The orchestra: how the main session conducts
+
+The main session (the one the owner talks to) is the conductor. It keeps the thread with
+the owner, makes the decisions the owner must see, and hands the work to subagents
+(`.claude/agents/`) and, for bigger requests, to the swarm scripts. It does little of the
+writing itself, so its context stays small and each job runs on the model that suits it.
+
+| Agent | Model | Takes |
+| --- | --- | --- |
+| `story-writer` | Sonnet | Step 2: the Gherkin story, committed alone, then stops for the owner's OK |
+| `planner` | Opus | After the OK: the architect's spec and contract, and the task graph (`docs/plans/<task>.md` and `.json`) |
+| `implementer` | Sonnet | One task each, in its own worktree, only the files the task owns |
+| `designer` | Sonnet | Visible changes and screens (where the project type has one) |
+| `test-runner` | Haiku | QA: every test run, reported as a few lines |
+| `reviewer` | Opus | Every diff before it merges: a JSON verdict, never edits |
+| `doc-writer` | Haiku | The design document, from the final diff |
+
+Opus thinks where a mistake is expensive (the plan, the review); Sonnet writes; Haiku
+does the high-volume, low-judgement work. Ask for a different model only when a job
+calls for it (`model:` in the agent file, or the script settings below).
+
+## A request, step by step
+
+1. **Branch** (the main session), as in the request workflow above.
+2. **Story**: hand the request to `story-writer`. Show the owner the whole story and the
+   choices it lists, and **wait for their OK**. Nothing else starts before it.
+3. **Plan**: hand the approved story to `planner`. Read its summary. Tell the owner about
+   any risk it raises; otherwise carry on. Commit the plan on the task branch.
+4. **Build**, one of two ways:
+   - **In the session** (one to three tasks, or tasks that must go in order): start an
+     `implementer` (or `designer`) per task with the task's entry from the plan: its
+     prompt, `owns`, `reads`, and the spec. Tasks with no `after` between them can run at
+     the same time. Merge each finished worktree branch into the task branch yourself,
+     one at a time, after `reviewer` approves it and `test-runner` passes it.
+   - **Swarmed** (several independent tasks, or work the owner wants done unattended):
+     `./swarm.sh docs/plans/<task>.json` starts a headless worker per ready task, then
+     `./review-swarm.sh docs/plans/<task>.json` checks ownership, has an Opus reviewer read
+     each diff, merges the approved ones one at a time with the full tests, and sends
+     rejections back. Repeat both while tasks wait on others. Read only their summary lines.
+5. **Check**: `test-runner` with the full run; `reviewer` on the whole branch against the story.
+6. **Document**: `doc-writer` updates the design document.
+7. **Ship**: the rest of the workflow (merge to main locally, artifact where there is
+   one), and **never push without the owner's say-so**.
+
+A small change (one file, obvious) needs no plan: story, then one `implementer`, then
+`test-runner` and `reviewer`.
+
+## Rules every player keeps
+
+- **Contracts first.** Only `planner` changes the contract in the spec. Anyone who needs
+  it changed tells the main session, which asks `planner` (and the owner, if the story changes).
+- **One owner per file.** A task changes only the files in its `owns`. `review-swarm.sh`
+  rejects any branch that strays before a model is asked; do the same check yourself
+  (`git diff --name-only <task-branch>...<branch>`) for in-session work.
+- **Scoped context.** Give a worker its task, the contract and the files it names, not
+  the whole repo or this conversation.
+- **Caps on every loop.** A worker gets 3 tries to make its tests pass, then stops and
+  reports. A branch goes back from review at most 2 times. A headless worker gets 15
+  turns. When a cap is hit, ask the owner; don't start another round on your own.
+- **Stubborn task?** After its retries, `./swarm.sh --best-of 2 docs/plans/<task>.json
+  <task-id>` races it on Sonnet and Opus; `review-swarm.sh` keeps the first that passes.
+- **Nothing destructive.** No agent or script resets, force-deletes, rewrites or pushes a
+  branch. Losers of a race keep their branch for the owner to delete.
+
+## Swarm settings
+
+`.claude/orchestra.env` holds the project's test commands (`TEST_CMD`, `QUICK_TEST_CMD`)
+and what a headless worker may run (`WORKER_BASH`). The environment overrides these and
+the defaults: `WORKER_MODEL=sonnet`, `REVIEW_MODEL=opus`, `MAX_PARALLEL=3`,
+`MAX_TURNS=15`, `MAX_REVIEWS=2`, `BEST_OF_MODELS="sonnet opus"`. Each worker's result
+and cost are in `tests/out/swarm/<task-id>.json`, review reasons in `<task-id>.review`.
+Worktrees go beside this one (`../<folder>-swarm-<task-id>`), on branches `swarm/<task-id>`.
