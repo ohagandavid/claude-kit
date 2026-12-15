@@ -463,7 +463,7 @@ check "the full run is the project's Gradle run by default" bash -c "cd '$D' && 
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -503,6 +503,226 @@ EOF
   check "passing scenarios leave no trace" test "$(ls "$T/build/traces")" = a-count-that-never-comes.zip
   if [ $rc -eq 0 ] || [ ! -f "$T/build/traces/a-count-that-never-comes.zip" ]; then tail -n 30 "$TMP/traced.log"; fi
 fi
+
+# ---------- File ownership inside a session (tests/stories/own-files.feature) ----------
+for PTYPE in js java; do
+plan_score='{"spec":"docs/plans/score.md","contract":["docs/plans/score.md"],"tasks":[
+ {"id":"board","title":"Board","owns":["js/board.js","tests/unit/board.test.js"],"prompt":"x"},
+ {"id":"art","title":"Art","owns":["art/"],"prompt":"y"}]}'
+D=$(PTYPE=$PTYPE newproj own-$PTYPE <<< "$plan_score")
+cp "$D/docs/plans/feature.json" "$D/docs/plans/score.json"; mv "$D/docs/plans/feature.md" "$D/docs/plans/score.md"
+git -C "$D" add -A && git -C "$D" commit -qm plan
+WT=$D-wt; git -C "$D" worktree add -q "$WT" -b wt-$PTYPE
+# hook <dir> <agent or ""> <file>: prints the decision, "allow" when the hook says nothing
+hook() {
+  local out
+  out=$(jq -nc --arg c "$1" --arg a "$2" --arg f "$3" '{hook_event_name:"PreToolUse",tool_name:"Write",cwd:$c,tool_input:{file_path:$f,content:"x"}} + (if $a == "" then {} else {agent_type:$a} end)' \
+    | (cd "$1" && .claude/hooks/own-files.sh))
+  if [ -z "$out" ]; then echo allow; else jq -r '.hookSpecificOutput.permissionDecision + ": " + .hookSpecificOutput.permissionDecisionReason' <<< "$out"; fi
+}
+allowed() { test "$(hook "$@")" = allow; }
+refused() { hook "$1" "$2" "$3" | grep -qF "$4" && hook "$1" "$2" "$3" | grep -q '^deny: '; }
+
+scenario "An implementer claims its task and edits its own files ($PTYPE)"
+check "settings run the hook on edits" jq -e '.hooks.PreToolUse[] | select(.matcher | test("Edit") and test("Write")) | .hooks[0].command | test("own-files.sh")' "$D/.claude/settings.json"
+check "settings allow claiming" jq -e '.permissions.allow | index("Bash(.claude/own-task.sh:*)")' "$D/.claude/settings.json"
+check "subagent worktrees are ignored" grep -qx '.claude/worktrees/' "$D/.gitignore"
+out=$(cd "$WT" && .claude/own-task.sh docs/plans/score.json board)
+check "claim says the files" grep -q 'Files: js/board.js, tests/unit/board.test.js' <<< "$out"
+check "own file allowed" allowed "$WT" implementer "$WT/js/board.js"
+check "own test allowed (relative path)" allowed "$WT" implementer "tests/unit/board.test.js"
+
+scenario "An edit outside the task is refused before it happens ($PTYPE)"
+check "other file refused" refused "$WT" implementer "$WT/js/main.js" "js/main.js is not one of task board's files"
+check "lists owned files" refused "$WT" implementer "$WT/js/main.js" "(js/board.js, tests/unit/board.test.js)"
+check "says ask the main session" refused "$WT" implementer "$WT/js/main.js" "Ask the main session"
+check "main session with a claim is held too" refused "$WT" "" "$WT/index.html" "not one of task board's files"
+check "a folder owner owns what is under it" bash -c "cd '$WT' && .claude/own-task.sh docs/plans/score.json art >/dev/null"
+check "file under an owned folder allowed" allowed "$WT" implementer "$WT/art/sprites/a.png"
+check "folder prefix is not a match" refused "$WT" implementer "$WT/artwork.txt" "not one of task art's files"
+(cd "$WT" && .claude/own-task.sh docs/plans/score.json board >/dev/null)
+
+scenario "The contract cannot be edited by a task ($PTYPE)"
+check "contract refused" refused "$WT" implementer "$WT/docs/plans/score.md" "contract, which is read-only: only the planner changes it"
+
+scenario "An implementer must claim a task before editing ($PTYPE)"
+(cd "$WT" && .claude/own-task.sh --clear >/dev/null)
+check "implementer without claim refused" refused "$WT" implementer "$WT/js/board.js" "Claim a task first"
+check "designer without claim refused" refused "$WT" designer "$WT/style.css" "Claim a task first"
+check "says how to claim files" refused "$WT" implementer "$WT/js/board.js" "own-task.sh --files"
+out=$(cd "$WT" && .claude/own-task.sh --files "js/main.js, style.css")
+check "files claim shown" grep -q 'Claimed files: js/main.js, style.css' <<< "$out"
+check "claimed file allowed" allowed "$WT" implementer "$WT/style.css"
+check "unclaimed file refused" refused "$WT" implementer "$WT/index.html" "not one of the files claimed here"
+(cd "$WT" && .claude/own-task.sh --clear >/dev/null)
+
+scenario "Each agent keeps to its lane ($PTYPE)"
+check "planner in docs/plans" allowed "$WT" planner "$WT/docs/plans/next.md"
+check "planner outside refused" refused "$WT" planner "$WT/js/main.js" "planner edits only files under docs/plans/"
+check "story-writer in tests/stories" allowed "$WT" story-writer "$WT/tests/stories/new.feature"
+check "story-writer outside refused" refused "$WT" story-writer "$WT/tests/unit/x.js" "story-writer edits only files under tests/stories/"
+check "doc-writer in docs" allowed "$WT" doc-writer "$WT/docs/design.md"
+check "doc-writer outside refused" refused "$WT" doc-writer "$WT/README.md" "doc-writer edits only files under docs/"
+check "lanes ignore a claim" bash -c "cd '$WT' && .claude/own-task.sh docs/plans/score.json board >/dev/null"
+check "planner still edits plans with a claim here" allowed "$WT" planner "$WT/docs/plans/score.md"
+(cd "$WT" && .claude/own-task.sh --clear >/dev/null)
+
+scenario "Headless swarm workers are held to their task from the start ($PTYPE)"
+D2=$(PTYPE=$PTYPE newproj ownswarm-$PTYPE <<< "$plan_score")
+(cd "$D2" && ./swarm.sh docs/plans/feature.json board >/dev/null 2>&1)
+out=$(cd "$D2-swarm-board" && .claude/own-task.sh)
+check "worker's worktree has claimed board" grep -q 'Claimed: task board of docs/plans/feature.json' <<< "$out"
+check "worker refused outside its task" refused "$D2-swarm-board" "" "$D2-swarm-board/js/main.js" "not one of task board's files"
+check "claim is not in the task branch" bash -c "! git -C '$D2' ls-tree -r --name-only swarm/board | grep -q orchestra-task"
+
+scenario "The main session stays free ($PTYPE)"
+check "main session edits anything" allowed "$D" "" "$D/js/main.js"
+check "a custom agent with no claim is free" allowed "$D" helper "$D/README.md"
+check "files outside the project are not checked" allowed "$WT" implementer "$HOME/.claude/projects/x/memory/m.md"
+check "a new folder in the project is checked" refused "$WT" implementer "$WT/new/deep/file.js" "Claim a task first"
+
+scenario "The owner can see and drop a claim ($PTYPE)"
+check "no claim shown" bash -c "cd '$WT' && .claude/own-task.sh | grep -qx 'No task claimed here.'"
+(cd "$WT" && .claude/own-task.sh docs/plans/score.json board >/dev/null)
+check "claim shown" bash -c "cd '$WT' && .claude/own-task.sh | grep -q 'Claimed: task board of docs/plans/score.json'"
+check "claim belongs to this worktree only" bash -c "cd '$D' && .claude/own-task.sh | grep -qx 'No task claimed here.'"
+check "claim never shows as a change" test -z "$(git -C "$WT" status --porcelain)"
+check "clear" bash -c "cd '$WT' && .claude/own-task.sh --clear | grep -q 'Claim dropped' && .claude/own-task.sh | grep -qx 'No task claimed here.'"
+check "unknown task refused at claim" bash -c "cd '$WT' && ! .claude/own-task.sh docs/plans/score.json nope 2>/dev/null"
+
+scenario "A broken claim does not lock everyone out ($PTYPE)"
+(cd "$WT" && .claude/own-task.sh docs/plans/score.json board >/dev/null)
+mv "$WT/docs/plans/score.json" "$WT/docs/plans/gone.json"
+check "missing plan explained" refused "$WT" implementer "$WT/js/board.js" "no longer exists. Fix the claim"
+check "missing plan says how to clear" refused "$WT" implementer "$WT/js/board.js" "own-task.sh --clear"
+mv "$WT/docs/plans/gone.json" "$WT/docs/plans/score.json"
+jq '.tasks |= map(select(.id != "board"))' "$WT/docs/plans/score.json" > "$TMP/p.json" && cp "$TMP/p.json" "$WT/docs/plans/score.json"
+check "missing task explained" refused "$WT" implementer "$WT/js/board.js" 'has no task "board" any more'
+git -C "$WT" checkout -q -- docs/plans/score.json
+echo garbage > "$(cd "$WT" && realpath -m "$(git rev-parse --git-path orchestra-task)")"
+check "unreadable claim explained" refused "$WT" implementer "$WT/js/board.js" "cannot be read"
+mkdir -p "$TMP/nojq"; for c in bash cat git dirname realpath sed paste; do ln -sf "$(command -v $c)" "$TMP/nojq/$c"; done
+out=$(echo '{"tool_input":{"file_path":"'"$WT"'/js/main.js"},"agent_type":"implementer"}' | PATH=$TMP/nojq "$WT/.claude/hooks/own-files.sh" 2>&1); rc=$?
+check "without jq the edit goes through" test $rc -eq 0 -a -z "$(grep -v 'not being checked' <<< "$out")"
+check "without jq it says so" grep -q 'jq is missing, so file ownership is not being checked' <<< "$out"
+(cd "$WT" && .claude/own-task.sh --clear >/dev/null)
+done
+unset PTYPE
+
+# ---------- GitHub issues (tests/stories/gh-issues.feature), with a stand-in for gh ----------
+cat > "$TMP/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in for GitHub's gh: logs each call and its body to $GHLOG, numbers issues from 100.
+[ -n "${GH_DOWN:-}" ] && { echo "gh: network down" >&2; exit 1; }
+body=; for a in "$@"; do [ "$a" = --body-file ] && body=$(cat); done
+printf '%s\t%s\n' "$*" "${body//$'\n'/\\n}" >> "$GHLOG"
+case "$1 $2" in
+  "auth status") [ -z "${GH_SIGNED_OUT:-}" ] ;;
+  "repo view") [ -z "${GH_NO_REMOTE:-}" ] && echo david/shop || exit 1 ;;
+  "label create") ;;
+  "issue create") n=$(( $(cat "$GHLOG.n" 2>/dev/null || echo 99) + 1 )); echo $n > "$GHLOG.n"; echo "https://github.com/david/shop/issues/$n" ;;
+  "issue edit"|"issue comment") ;;
+  *) echo "stand-in gh: unknown $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$TMP/bin/gh"
+export GHLOG=$TMP/gh.log
+plan_gh='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"tasks":[
+ {"id":"board","title":"Draw the board","owns":["board.txt"],"reads":["index.html"],"after":[],"prompt":"Write board.txt"},
+ {"id":"art","title":"Add the art","owns":["art.txt"],"after":["board"],"prompt":"Write art.txt"}]}'
+ghcalls() { grep -c "^$1" "$GHLOG" 2>/dev/null || true; }
+ghreset() { : > "$GHLOG"; }
+
+scenario "The owner publishes a plan as issues"
+D=$(newproj gh <<< "$plan_gh"); ghreset; echo 99 > "$GHLOG.n"
+printf 'Feature: Keep score on the board\n  Prose.\n' > "$D/tests/stories/feature.feature"
+git -C "$D" add -A && git -C "$D" commit -qm story
+out=$(cd "$D" && ./plan-issues.sh docs/plans/feature.json 2>&1); rc=$?
+check "exits 0 ($out)" test $rc -eq 0
+check "two task issues and a tracking issue" test "$(ghcalls 'issue create')" -eq 3
+check "task issue titled and labelled" grep -q $'^issue create --repo david/shop --title Draw the board --body-file - --label orchestra\t' "$GHLOG"
+check "body has the prompt" grep -q 'Draw the board.*Write board.txt' "$GHLOG"
+check "body has owns" grep -qF 'Owns** (only these may change): `board.txt`' "$GHLOG"
+check "body has reads" grep -qF 'Reads**: `index.html`' "$GHLOG"
+check "body has after" grep -qF 'After**: board' "$GHLOG"
+check "body links the spec" grep -qF '[`docs/plans/feature.md`](https://github.com/david/shop/blob/main/docs/plans/feature.md)' "$GHLOG"
+check "tracking issue titled with the Feature line" grep -q $'^issue create --repo david/shop --title Keep score on the board ' "$GHLOG"
+check "tracking checklist" grep -qF -- '- [ ] #100 Draw the board\n- [ ] #101 Add the art' "$GHLOG"
+check "label made" test "$(ghcalls 'label create orchestra')" -eq 1
+check "plan records numbers" test "$(jq -c '[.issues.repo, .issues.tracking, (.tasks | map(.issue))]' "$D/docs/plans/feature.json")" = '["david/shop",102,[100,101]]'
+check "one line per issue with its link" grep -q '^#100   new      board  https://github.com/david/shop/issues/100' <<< "$out"
+check "tracking line" grep -qF '(tracking)  https://github.com/david/shop/issues/102' <<< "$out"
+check "says to commit" grep -q 'commit docs/plans/feature.json' <<< "$out"
+check "settings ask before publishing" jq -e '.permissions.ask | index("Bash(./plan-issues.sh:*)")' "$D/.claude/settings.json"
+check "guide says ask the owner" grep -q 'Ask the owner before running it' "$D/.claude/orchestra.md"
+
+scenario "Publishing again updates rather than duplicates"
+jq '.tasks[0].prompt = "Write board.txt, bigger" | .tasks += [{"id":"sound","title":"Add sound","owns":["sound.txt"],"prompt":"Write sound.txt"}]' "$D/docs/plans/feature.json" > "$TMP/p.json" && cp "$TMP/p.json" "$D/docs/plans/feature.json"
+ghreset
+out=$(cd "$D" && ./plan-issues.sh docs/plans/feature.json 2>&1)
+check "only sound is created" test "$(ghcalls 'issue create')" -eq 1
+check "board's body updated" grep -q '^issue edit 100 .*bigger' "$GHLOG"
+check "tracking updated with sound" grep -qF -- '- [ ] #103 Add sound' "$GHLOG"
+check "tracking edited, not made again" grep -q '^issue edit 102 ' "$GHLOG"
+check "nothing closed or deleted" bash -c "! grep -qE '^issue (close|delete)' '$GHLOG'"
+check "lines say new and updated" grep -q 'updated  board' <<< "$out"
+git -C "$D" add -A && git -C "$D" commit -qm "publish plan"
+
+scenario "The swarm reports to the issues"
+ghreset
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json board 2>&1)
+check "started comment on board's issue" grep -q '^issue comment 100 --repo david/shop --body-file -.*Started: a sonnet worker on branch `swarm/board`.*not pushed' "$GHLOG"
+check "finished comment with status and cost" grep -qF 'Worker on `swarm/board`: **done** ($0.0125)' "$GHLOG"
+check "finished comment has its last words" grep -q '^issue comment 100 .*> DONE' "$GHLOG"
+
+scenario "The review reports to the issues"
+echo reject-once > "$FAKE/review-board"
+ghreset
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json board 2>&1)
+check "rejection posted with reasons" grep -q '^issue comment 100 .*Review round 1 of `swarm/board`: \*\*rejected\*\*.*say hello properly' "$GHLOG"
+check "merge posted as local" grep -q '^issue comment 100 .*Merged `swarm/board` into `feature`.*locally' "$GHLOG"
+check "merge commit closes the issue" bash -c "git -C '$D' log -1 --format=%B --grep='^Swarm merge: board$' | grep -qx 'Closes #100'"
+D3=$(newproj ghleft <<< "$plan_gh")
+(cd "$D3" && ./plan-issues.sh docs/plans/feature.json >/dev/null 2>&1 && git add -A && git commit -qm pub)
+echo reject > "$FAKE/review-board"
+(cd "$D3" && ./swarm.sh docs/plans/feature.json board >/dev/null 2>&1)
+ghreset
+(cd "$D3" && ./review-swarm.sh docs/plans/feature.json board >/dev/null 2>&1)
+n3=$(jq '.tasks[0].issue' "$D3/docs/plans/feature.json")
+check "left-for-owner posted" grep -q "^issue comment $n3 .*left for the owner" "$GHLOG"
+
+scenario "Nothing is pushed and nothing is published without the owner"
+for f in swarm.sh review-swarm.sh plan-issues.sh .claude/swarm-lib.sh; do
+  check "$f never pushes or opens a PR" bash -c "! grep -nE 'git push|pr create|gh pr' '$D/$f' | grep -vE 'disallowedTools|^[0-9]+: *#'"
+done
+D4=$(newproj ghlocal <<< "$plan_gh"); ghreset
+(cd "$D4" && ./swarm.sh docs/plans/feature.json board >/dev/null 2>&1 && ./review-swarm.sh docs/plans/feature.json board >/dev/null 2>&1)
+check "an unpublished plan gets no posts" test ! -s "$GHLOG"
+check "an unpublished merge says no Closes" bash -c "! git -C '$D4' log --format=%B | grep -q Closes"
+
+scenario "Without a GitHub repo nothing changes"
+D5=$(newproj ghnone <<< "$plan_gh")
+before=$(md5sum < "$D5/docs/plans/feature.json")
+out=$(cd "$D5" && GH_NO_REMOTE=1 ./plan-issues.sh docs/plans/feature.json 2>&1); rc=$?
+check "no remote: says why" grep -q 'no GitHub remote' <<< "$out"
+check "no remote: exits non-zero" test $rc -ne 0
+check "no remote: plan unchanged" test "$(md5sum < "$D5/docs/plans/feature.json")" = "$before"
+out=$(cd "$D5" && GH_SIGNED_OUT=1 ./plan-issues.sh docs/plans/feature.json 2>&1)
+check "signed out: says why" grep -q 'gh is not signed in' <<< "$out"
+out=$(cd "$D5" && GH=no-such-gh ./plan-issues.sh docs/plans/feature.json 2>&1)
+check "no gh: says why" grep -q 'gh command is not installed' <<< "$out"
+check "plan still unchanged" test "$(md5sum < "$D5/docs/plans/feature.json")" = "$before"
+
+scenario "A failed post never stops the work"
+D6=$(newproj ghdown <<< "$plan_gh")
+(cd "$D6" && ./plan-issues.sh docs/plans/feature.json >/dev/null 2>&1 && git add -A && git commit -qm pub)
+echo approve > "$FAKE/review-board"
+out=$(cd "$D6" && GH_DOWN=1 ./swarm.sh docs/plans/feature.json board 2>&1)
+check "swarm notes the failed post" grep -q 'could not post to issue #[0-9]* of david/shop (carrying on)' <<< "$out"
+check "swarm carried on" grep -qE '^done +board ' <<< "$out"
+out=$(cd "$D6" && GH_DOWN=1 ./review-swarm.sh docs/plans/feature.json board 2>&1); rc=$?
+check "review carried on and merged" grep -q 'merged: board into feature' <<< "$out"
+check "review exit 0" test $rc -eq 0
 
 if [ -n "$FULL" ]; then
   for t in $("$KIT/init.sh" --list-types | cut -d' ' -f1); do

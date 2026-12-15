@@ -73,6 +73,22 @@ A small change (one file, obvious) needs no plan: story, then one `implementer`,
 - **Nothing destructive.** No agent or script resets, force-deletes, rewrites or pushes a
   branch. Losers of a race keep their branch for the owner to delete.
 
+## GitHub issues (optional, once the project has a GitHub repo)
+
+The planner's plan stays the source of the work. When the project has a GitHub remote and
+`gh` is signed in, a plan can also be published, so the owner can follow and comment from
+anywhere: `./plan-issues.sh docs/plans/<task>.json` makes one issue per task (label
+`orchestra`) and a tracking issue with a checklist, records the numbers in the plan (commit
+it), and updates rather than duplicates when run again.
+
+- **Ask the owner before running it**, every time: it posts to GitHub, like a push. The
+  settings make Claude Code ask too.
+- For a published plan, `swarm.sh` comments when each worker starts and finishes, and
+  `review-swarm.sh` comments on each rejection, merge and branch left for the owner. Merge
+  commits say `Closes #<issue>`, so issues close when the owner pushes main.
+- Nothing pushes a branch or opens a pull request. A comment that fails is one line and the
+  work carries on. Without a remote or gh, everything works locally as before.
+
 ## Swarm settings
 
 `.claude/orchestra.env` holds the project's test commands (`TEST_CMD`, `QUICK_TEST_CMD`)

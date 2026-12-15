@@ -67,7 +67,8 @@ try_merge() {
   fi
   echo "tests: $name merged into $BASE, running $TEST_CMD" >&2
   if bash -c "$TEST_CMD" > "$log" 2>&1; then
-    git commit -q -m "Swarm merge: $id" -m "From branch swarm/$name. Review: $(cat "$OUT/$name.approved" 2>/dev/null)"
+    local closes=; closes=$(issue_of "$id") && [ -n "$closes" ] && closes="Closes #$closes"
+    git commit -q -m "Swarm merge: $id" -m "From branch swarm/$name. Review: $(cat "$OUT/$name.approved" 2>/dev/null)" ${closes:+-m "$closes"}
     return
   fi
   git merge --abort
@@ -89,15 +90,18 @@ review_branch() {
     [ -z "$reason" ] && reason=$(try_merge "$id" "$name")
     if [ -z "$reason" ]; then
       echo "merged: $name into $BASE"
+      post_issue "$id" "Merged \`swarm/$name\` into \`$BASE\` after review and the full tests, locally. This issue closes when the owner pushes main."
       if [ -d "$wt" ]; then git worktree remove "$wt" 2>/dev/null || echo "  (left $wt: it has files git doesn't track)"; fi
       git branch -q -d "swarm/$name"
       return 0
     fi
     round=$((round + 1))
     printf 'Round %d: %s\n\n' "$round" "$reason" >> "$OUT/$name.review"
+    post_issue "$id" "$(printf 'Review round %d of `swarm/%s`: **rejected**.\n\n%s' "$round" "$name" "$reason")"
     echo "rejected ($round): $name - $(head -n1 <<< "$reason")"
     if [ "$round" -gt "$MAX_REVIEWS" ]; then
       echo "left for the owner: swarm/$name in $wt (reasons: tests/out/swarm/$name.review)"
+      post_issue "$id" "\`swarm/$name\` used its $MAX_REVIEWS review rounds and is left for the owner to look at (local worktree, not pushed)."
       return 1
     fi
     [ -d "$wt" ] || git worktree add -q "$wt" "swarm/$name"

@@ -112,7 +112,7 @@ The main session keeps steps 1, 6 to 8 and every word to the owner.
 ## 5. Publishing the app as an artifact
 
 - Publish only what the app needs to run. Leave out `tests/`, `docs/`, `.devcontainer/`,
-  `.claude/`, `docker-test.sh`, `run-tests.sh`, `swarm.sh`, `review-swarm.sh`,
+  `.claude/`, `docker-test.sh`, `run-tests.sh`, `swarm.sh`, `review-swarm.sh`, `plan-issues.sh`,
   `cucumber.js`, `package*.json`, and `CLAUDE.md`.
 - Republish the existing artifact (its link is in project memory) rather than creating a
   new one, unless the owner wants a separate copy to compare.

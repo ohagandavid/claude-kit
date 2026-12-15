@@ -26,6 +26,7 @@
       "Bash(soffice --headless:*)"
     ],
     "ask": [
+      "Bash(./plan-issues.sh:*)",
       "Bash(git push:*)",
       "Bash(git reset --hard:*)",
       "Bash(git branch -D:*)"

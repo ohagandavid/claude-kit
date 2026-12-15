@@ -16,7 +16,7 @@ swarm_settings() {
   fi
   : "${TEST_CMD:=./run-tests.sh}" "${QUICK_TEST_CMD:=$TEST_CMD}" "${WORKER_BASH:=}"
   : "${WORKER_MODEL:=sonnet}" "${REVIEW_MODEL:=opus}" "${MAX_PARALLEL:=3}" "${MAX_TURNS:=15}"
-  : "${MAX_REVIEWS:=2}" "${BEST_OF_MODELS:=sonnet opus}" "${CLAUDE:=claude}"
+  : "${MAX_REVIEWS:=2}" "${BEST_OF_MODELS:=sonnet opus}" "${CLAUDE:=claude}" "${GH:=gh}"
   OUT=$HERE/tests/out/swarm
 }
 swarm_settings
@@ -92,4 +92,18 @@ worker_status() {
   else
     echo failed
   fi
+}
+
+# GitHub issues, only for a plan the owner published with plan-issues.sh.
+issues_repo() { jq -r '.issues.repo // empty' "$PLAN"; }
+issue_of() { [ -n "$(issues_repo)" ] && plan_task "$1" '.issue // empty'; }
+# post_issue <task-id> <text>: comments on the task's issue; a failure is one line, never fatal.
+post_issue() {
+  local n repo
+  n=$(issue_of "$1") || return 0
+  [ -n "$n" ] || return 0
+  repo=$(issues_repo)
+  printf '%s\n\n<sub>Posted by the starter kit'"'"'s swarm scripts, from a local run; nothing was pushed.</sub>\n' "$2" \
+    | "$GH" issue comment "$n" --repo "$repo" --body-file - >/dev/null 2>&1 \
+    || echo "could not post to issue #$n of $repo (carrying on)" >&2
 }
