@@ -1,0 +1,23 @@
+# Claude Starter Kit: working rules for Claude
+
+This repo is the kit itself, not a project made from it. `init.sh` copies only `template/`
+into a new project, so these rules and `.claude/` here never reach one.
+
+- **What new projects get goes in `template/`**: `template/common/` for every type,
+  `template/<type>/` for one (a type's file wins over a common one at the same path).
+  Placeholders `__PROJECT__`, `__project__`, `__package__`, `__pkgpath__` are filled by
+  `init.sh`. Files only the kit needs (this file, `test-kit.sh`, `docs/`, `tests/stories/`)
+  stay outside it.
+- **Story first**, as in the projects: a branch (and a worktree beside this checkout) per
+  request, `tests/stories/<task>.feature` committed alone as `Story: <name> (awaiting
+  approval)`, and no code before the owner's OK.
+- **`./test-kit.sh` must exit 0** before anything is handed back (`--no-gradle` while
+  working, a few seconds; the full run, with one real Gradle run, before the merge;
+  `--full` also builds a project of each type in Docker). Every story's scenarios get
+  checks in `test-kit.sh`, under the scenario's own name.
+- **Design doc**: keep `docs/design.md` true to the kit, then `docs/make-kit-doc.sh` for
+  `docs/Claude-Starter-Kit-design.odt`; keep `README.md` in step.
+- **Merge to `main` locally**, re-run `./test-kit.sh` there; never push without the owner's OK.
+- Shell scripts are bash with `set -eu` where they can stop on error; hooks never fail
+  closed on a missing tool (they say so and let the action through). Comments say why.
+- A new project type: the `/add-project-type` skill.

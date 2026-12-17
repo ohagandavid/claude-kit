@@ -50,6 +50,8 @@ Nothing resets, force-deletes or pushes.
 
 Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Write before it happens: an implementer or designer claims its task (`.claude/own-task.sh <plan> <task-id>`, or `--files a,b`) and may then edit only that task's files, never the contract; the planner keeps to `docs/plans/`, the story-writer to `tests/stories/`, the doc-writer to `docs/`; swarm workers are claimed by `swarm.sh`; the main session is free unless it claims a task.
 
+Four more hooks back it up. `own-commit.sh` checks every changed file in the worktree by the same rules when a `git commit` runs, so a file changed by a shell command (`sed -i`, `>`, a script), which the edit hook can't see, is caught before it reaches a branch. `commit-first.sh` sends an implementer or designer, or a swarm worker, back once to commit before it stops. `status.sh` starts every session with a few lines on where it stands (branch and worktree, the claim, a story awaiting the owner's OK, the last run's failures, plans not yet merged). In a js project `js-syntax.sh` runs `node --check` on each saved `.js` file. The `test-runner` names the probable file for each failure.
+
 Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (after the owner's OK) publishes a plan's tasks as issues plus a tracking issue; the swarm scripts then comment on progress and reviews, and merge commits say `Closes #N`. Nothing pushes; without a remote or `gh` everything stays local.
 
 ## Built to keep Claude's token use down
@@ -67,13 +69,17 @@ Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (aft
 ## What's in the template
 
 `template/common/` (every type): `.claude/agents/` (all but the designer), `.claude/orchestra.md`,
-`.claude/swarm-lib.sh`, the `/story-first` and `/ship-it` skills, `swarm.sh`, `review-swarm.sh`.
+`.claude/swarm-lib.sh`, `.claude/own-task.sh`, the hooks in `.claude/hooks/` (`own-files.sh`,
+`own-commit.sh`, `commit-first.sh`, `status.sh`), the `/story-first` and `/ship-it` skills,
+`swarm.sh`, `review-swarm.sh`, `plan-issues.sh`.
 `template/js/` (the JavaScript/HTML type, with its `TYPE` line and `NEXT` steps):
 
 | File | Job |
 | --- | --- |
 | `CLAUDE.md` | The working rules: request workflow, worktree per task, Docker tests and the cloud fallback, commit/merge/push rules, design doc, what an artifact leaves out |
-| `.claude/settings.json` | Lets Claude run the tests, node and everyday git without asking; asks before `git push`, `reset --hard` and `branch -D`; blocks bare `git stash` and force-pushes |
+| `.claude/settings.json` | Lets Claude run the tests, node and everyday git without asking; asks before `git push`, `reset --hard`, `branch -D` and anything that throws away uncommitted work (`checkout -- <file>`, `checkout .`, `restore`, `clean`, `worktree remove --force`); blocks bare `git stash` and force-pushes; runs the hooks; enables the Playwright MCP server |
+| `.claude/hooks/js-syntax.sh` | After each Edit or Write of a `.js` file, `node --check`: a syntax slip comes back at once as a file and line |
+| `.mcp.json` | Playwright's MCP server (`@playwright/mcp@0.0.87`, headless, Chromium) for looking at the live page between test runs |
 | `.claude/orchestra.env` | The test commands and the commands a headless worker may run, for the swarm scripts |
 | `.claude/agents/designer.md` | The designer subagent, which knows the screen checks |
 | `.claude/skills/story-first/` | `/story-first`: make the branch, write the story, commit it, stop for approval |
@@ -101,10 +107,10 @@ designer are its own.
 | File | Job |
 | --- | --- |
 | `CLAUDE.md` | The working rules, with Gradle commands, the Java rules (page objects only the designer changes, `getByRole`/`getByLabel`/`getByTestId`, no `Thread.sleep` or XPath, users from `-DtestUser`), the review checklist (which the swarm's headless reviewer reads too) and what each agent does in a Java project |
-| `.claude/settings.json` | Allows `./gradlew`, `./docker-test.sh`, the swarm scripts and local git; asks before `reset --hard` and `branch -D`; denies `git push` |
+| `.claude/settings.json` | Allows `./gradlew`, `./docker-test.sh`, the swarm scripts and local git; asks before `reset --hard`, `branch -D` and anything that throws away uncommitted work; denies `git push`; runs the hooks; enables the Playwright MCP server |
 | `.claude/orchestra.env` | `./gradlew clean test` for merges, `./gradlew test` for workers, who may run only Gradle's tests and Playwright's CLI |
 | `.claude/agents/designer.md` | The designer, who owns `src/test/java/<pkg>/pages/` and the markup |
-| `.mcp.json` | The Playwright MCP server (`npx @playwright/mcp@latest`) |
+| `.mcp.json` | The Playwright MCP server (`npx @playwright/mcp@0.0.87 --headless`, so it works on a machine with no screen) |
 | `build.gradle.kts`, `settings.gradle.kts`, `gradlew` | Java 21 toolchain (foojay downloads one if missing), JUnit 5.14, Cucumber 7.34, Playwright 1.65; `./gradlew run`, `./gradlew playwright --args="show-trace ..."` |
 | `src/main/java/<pkg>/App.java` | The placeholder app: the JDK's `com.sun.net.httpserver` serving `src/main/resources/public/` (a counter page) on 8080, or a free port for the tests |
 | `src/test/java/<pkg>/` | `RunStoriesTest` (plays `tests/stories/*.feature`), `steps/` (hooks: the app on a free port, one Chromium, a traced context per scenario), `pages/CounterPage`, `support/BasePlaywrightTest` (JUnit 5 `TestWatcher`, same traces) with `HomePageTest`, and `AppTest` |
@@ -115,7 +121,18 @@ A failed story or test keeps its Playwright trace in `build/traces/<name>.zip` (
 prints `trace: ...` for each); passing ones leave none, and each run starts with the
 folder empty.
 
+## Pushing: js asks, java never
+
+A js project's settings *ask* before `git push`, because pushing `main` is how its app is
+deployed (GitHub Pages serves the repo as-is) and the owner says when; Claude pushes after
+that OK. A java project's settings *deny* it: there is nothing to deploy by a push, so the
+owner pushes themselves. Both force-pushes are denied everywhere.
+
 ## Adding a project type
+
+Working on the kit itself, Claude follows the kit's own `CLAUDE.md` (`./test-kit.sh` must
+pass; what new projects get goes in `template/`), and the `/add-project-type` skill in the
+kit's `.claude/skills/` walks through the steps below. Neither is copied into a project.
 
 Make `template/<type>/` with a one-line `TYPE` description, optional `NEXT` steps (printed
 after init, `__DEST__` is the folder), its own `CLAUDE.md` (with `## ... The orchestra` and

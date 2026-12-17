@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# SessionStart hook: tells a new session in a few lines where it stands, so it doesn't start
+# cold beside other sessions: the branch and worktree, the task claimed here, a story waiting
+# for the owner's OK, the last test run's failures, and plans with tasks not yet merged.
+# Each line appears only when it has something to say. Its output goes to Claude as context.
+input=$([ -t 0 ] || cat)
+cwd=$(jq -r '.cwd // empty' <<< "$input" 2>/dev/null)
+cwd=${cwd:-$PWD}
+top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
+cd "$top" || exit 0
+branch=$(git branch --show-current 2>/dev/null)
+others=$(( $(git worktree list 2>/dev/null | wc -l) - 1 ))
+if [ "$(realpath "$(git rev-parse --git-dir)")" = "$(realpath "$(git rev-parse --git-common-dir)")" ]; then where="the main checkout"; else where="a worktree"; fi
+line="Branch ${branch:-(detached)} in $where, $top"
+[ "$others" -gt 0 ] && line+=" ($others other worktree$([ "$others" -gt 1 ] && echo s); git worktree list)"
+echo "$line."
+
+claim=$(realpath -m "$(git rev-parse --git-path orchestra-task)")
+[ -f "$claim" ] && [ -x .claude/own-task.sh ] && .claude/own-task.sh 2>/dev/null | head -n 2
+
+subject=$(git log -1 --format=%s 2>/dev/null)
+case $subject in
+  "Story: "*" (awaiting approval)")
+    s=${subject#Story: }; echo "The story \"${s% (awaiting approval)}\" awaits the owner's OK: no code before it." ;;
+esac
+
+if [ -s tests/out/fails.txt ]; then
+  n=$(grep -c . tests/out/fails.txt)
+  echo "The last test run left $n failure$([ "$n" -gt 1 ] && echo s) in tests/out/fails.txt, first: $(grep -m1 . tests/out/fails.txt)"
+fi
+
+if command -v jq >/dev/null; then
+  shown=0
+  for p in docs/plans/*.json; do
+    [ -f "$p" ] && [ $shown -lt 2 ] || continue
+    ids=$(jq -r '.tasks[]?.id' "$p" 2>/dev/null) || continue
+    [ -n "$ids" ] || continue
+    total=$(wc -l <<< "$ids") merged=0
+    log=$(git log --format=%s HEAD)
+    while IFS= read -r id; do grep -qxF "Swarm merge: $id" <<< "$log" && merged=$((merged + 1)); done <<< "$ids"
+    [ "$merged" -lt "$total" ] || continue
+    echo "Plan $p: $merged of $total tasks merged."
+    shown=$((shown + 1))
+  done
+fi
+exit 0
