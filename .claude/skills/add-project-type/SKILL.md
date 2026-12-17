@@ -1,0 +1,39 @@
+---
+name: add-project-type
+description: Add a new project type to the starter kit (template/<type>/), with everything init.sh, the orchestra and test-kit.sh expect of a type. Use when the owner asks for a new kind of project (Python, Go, a CLI...).
+---
+
+# Add a project type
+
+Story first, as for any request (the kit's CLAUDE.md): the story says what a project of the
+new type is, how it is tested, and what its placeholder app does. After the owner's OK:
+
+1. **`template/<type>/TYPE`**: one line, shown by `./init.sh --list-types`.
+   **`NEXT`**: the steps printed after init (`__DEST__` is the project folder).
+   Neither is copied into the project.
+2. **`CLAUDE.md`**, modelled on `template/js/CLAUDE.md` or `template/java/CLAUDE.md`:
+   `**Project type: <Name>**` near the top, the request workflow, the test commands, the
+   type's rules and review checklist, what an artifact leaves out (if it has one), what
+   each agent's job means here, and last `## <n>. The orchestra` with `@.claude/orchestra.md`.
+3. **`.claude/agents/designer.md`**: the type's designer (`isolation: worktree`, claims its
+   task first, like the implementer). The other agents come from `template/common/`
+   unchanged; don't copy them.
+4. **`.claude/settings.json`**: start from java's. Allow the type's test and build commands,
+   `.claude/own-task.sh`, `.claude/hooks/status.sh`, the swarm scripts and local git; keep
+   the same ask and deny lists (push: ask only if a push deploys, otherwise deny); keep
+   every hook (`own-files.sh`, `own-commit.sh`, `commit-first.sh` on Stop and SubagentStop,
+   `status.sh` on SessionStart) and `enabledMcpjsonServers` if it has `.mcp.json`.
+   A type-only hook goes in `template/<type>/.claude/hooks/`, like js's `js-syntax.sh`.
+5. **`.claude/orchestra.env`**: `TEST_CMD` (the full run before each swarm merge),
+   `QUICK_TEST_CMD`, `WORKER_BASH` (only the test commands a headless worker needs).
+6. **`docker-test.sh`** and a **placeholder app** whose tests, stories and design doc pass,
+   so the pipeline is proven before the first real request; its failures in
+   `tests/out/fails.txt` if it can, which `status.sh` and `test-runner` read.
+7. **`.mcp.json`** if a browser or other MCP server helps: pinned version, headless.
+8. **`test-kit.sh`**: a scenario that makes a project of the type and checks its files,
+   placeholders, settings (the hooks included) and env; extend "env and checklist are all
+   that differ in .claude/" if the type adds its own `.claude/` file. `--full` picks the new
+   type up by itself.
+9. **Docs**: a section for the type in `README.md` (and the "Use it" list) and in
+   `docs/design.md`, then `docs/make-kit-doc.sh`.
+10. `./test-kit.sh` exits 0 (and `--full` once, if Docker can build here); merge locally.

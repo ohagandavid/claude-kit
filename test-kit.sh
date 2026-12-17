@@ -350,7 +350,7 @@ check "no placeholder left" bash -c "! grep -rIl '__PROJECT__\|__project__\|__pa
 check "no placeholder in a path" bash -c "! find '$J' -name '*__*' | grep -q ."
 check "docker image follows the Playwright version" grep -q 'playwright/java:v$PW-noble' "$J/docker-test.sh"
 check "docker-test.sh executable" test -x "$J/docker-test.sh"
-check "Playwright MCP server" jq -e '.mcpServers.playwright.args | index("@playwright/mcp@latest")' "$J/.mcp.json"
+check "Playwright MCP server, pinned" jq -e '.mcpServers.playwright.args | index("@playwright/mcp@0.0.87")' "$J/.mcp.json"
 init --type java "$TMP/pkg1" "3D Shop" >/dev/null 2>&1
 check "a digit-first word becomes a legal package" test -f "$TMP/pkg1/src/main/java/_3d/shop/App.java"
 init --type java "$TMP/pkg2" "New Class" >/dev/null 2>&1
@@ -406,7 +406,7 @@ check "quick run is Gradle" grep -qx 'QUICK_TEST_CMD="./gradlew test --console=p
 check "workers may run Gradle tests and Playwright only" grep -qx 'WORKER_BASH="Bash(./gradlew test:\*),Bash(./gradlew clean test:\*),Bash(./gradlew playwright:\*)"' "$E"
 check "review checklist in CLAUDE.md" has "$C" "## 6. Review checklist"
 for w in 'Thread.sleep' 'XPath' 'an empty test' 'fixed test user'; do check "checklist: $w" bash -c "sed -n '/## 6. Review checklist/,/## 7/p' '$C' | grep -qF '$w'"; done
-check "env and checklist are all that differ in .claude/ besides the designer and settings" bash -c "diff -rq '$J/.claude' '$JS/.claude' | grep -vE 'orchestra.env|designer.md|settings.json' | grep -q . && exit 1 || exit 0"
+check "env and checklist are all that differ in .claude/ besides the designer and settings" bash -c "diff -rq '$J/.claude' '$JS/.claude' | grep -vE 'orchestra.env|designer.md|settings.json|js-syntax.sh' | grep -q . && exit 1 || exit 0"
 
 scenario "Swarm a request across parallel workers (Java)"
 D=$(PTYPE=java newproj jsw <<< "$plan3")
@@ -463,7 +463,7 @@ check "the full run is the project's Gradle run by default" bash -c "cd '$D' && 
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -723,6 +723,145 @@ check "swarm carried on" grep -qE '^done +board ' <<< "$out"
 out=$(cd "$D6" && GH_DOWN=1 ./review-swarm.sh docs/plans/feature.json board 2>&1); rc=$?
 check "review carried on and merged" grep -q 'merged: board into feature' <<< "$out"
 check "review exit 0" test $rc -eq 0
+
+# ---------- Guards at the commit, the stop and the start (tests/stories/session-guards.feature) ----------
+# run_hook <hook> <dir> <json>: runs a project hook as Claude Code would, from <dir>
+run_hook() { (cd "$2" && printf '%s' "$3" | .claude/hooks/"$1"); }
+# commit_hook <dir> <agent or ""> <command>: "allow", or "deny: <reason>"
+commit_hook() {
+  local out
+  out=$(run_hook own-commit.sh "$1" "$(jq -nc --arg c "$1" --arg a "$2" --arg k "$3" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$c,tool_input:{command:$k}} + (if $a == "" then {} else {agent_type:$a} end)')")
+  if [ -z "$out" ]; then echo allow; else jq -r '.hookSpecificOutput.permissionDecision + ": " + .hookSpecificOutput.permissionDecisionReason' <<< "$out"; fi
+}
+for PTYPE in js java; do
+D=$(PTYPE=$PTYPE newproj guard-$PTYPE <<< "$plan_score")
+cp "$D/docs/plans/feature.json" "$D/docs/plans/score.json"; mv "$D/docs/plans/feature.md" "$D/docs/plans/score.md"
+git -C "$D" add -A && git -C "$D" commit -qm plan
+WT=$D-wt; git -C "$D" worktree add -q "$WT" -b gwt-$PTYPE
+S=$D/.claude/settings.json
+
+scenario "A commit that includes a file outside the task is refused ($PTYPE)"
+check "settings run the commit guard on Bash" jq -e '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[0].command | test("own-commit.sh")' "$S"
+(cd "$WT" && .claude/own-task.sh docs/plans/score.json board >/dev/null)
+mkdir -p "$WT/js"; echo stray >> "$WT/js/main.js"; echo ok > "$WT/js/board.js"
+out=$(commit_hook "$WT" implementer "git add -A && git commit -m work")
+check "refused ($out)" grep -q '^deny: ' <<< "$out"
+check "names the stray file" grep -qF "js/main.js is not one of task board's files" <<< "$out"
+check "says to undo or ask" grep -qF "Undo your change to those files" <<< "$out"
+check "and ask the main session" grep -qF "ask the main session" <<< "$out"
+check "the owned file is not blamed" bash -c "! grep -qF 'js/board.js is not' <<< \"\$1\"" _ "$out"
+check "git -C <dir> commit is caught too" grep -q '^deny: ' <<< "$(commit_hook "$WT" implementer "git -C $WT commit -qm x")"
+check "a commit after cd is caught too" grep -q '^deny: ' <<< "$(commit_hook "$WT" implementer "cd $WT; git commit -am x")"
+
+scenario "A commit of only the task's own files goes through ($PTYPE)"
+git -C "$WT" checkout -q -- js/main.js 2>/dev/null || rm -f "$WT/js/main.js"
+check "allowed" test "$(commit_hook "$WT" implementer "git commit -am work")" = allow
+check "a new owned file is allowed" bash -c "mkdir -p '$WT/tests/unit' && echo t > '$WT/tests/unit/board.test.js'"
+check "still allowed" test "$(commit_hook "$WT" implementer "git add -A && git commit -m work")" = allow
+check "ignored files never count" bash -c "mkdir -p '$WT/tests/out' && echo x > '$WT/tests/out/junk.txt'"
+check "still allowed with test output" test "$(commit_hook "$WT" implementer "git commit -am work")" = allow
+git -C "$WT" add -A && git -C "$WT" commit -qm board
+(cd "$WT" && .claude/own-task.sh --clear >/dev/null)
+
+scenario "The commit guard holds each agent to its lane, and leaves the main session free ($PTYPE)"
+echo "Feature: x" > "$WT/tests/stories/new.feature"; echo note > "$WT/README.md"
+out=$(commit_hook "$WT" story-writer "git add tests/stories/new.feature && git commit -m 'Story: x'")
+check "story-writer refused ($out)" grep -qF "story-writer commits only files under tests/stories/" <<< "$out"
+check "the main session commits anything" test "$(commit_hook "$WT" "" "git add -A && git commit -m x")" = allow
+check "not a commit: never checked" test "$(commit_hook "$WT" story-writer "git status && git log --oneline")" = allow
+check "a word containing commit is not a commit" test "$(commit_hook "$WT" story-writer "echo git-commit; git log --grep commit")" = allow
+rm -f "$WT/README.md" "$WT/tests/stories/new.feature"
+
+scenario "An implementer or designer may not stop with uncommitted work ($PTYPE)"
+for e in Stop SubagentStop; do check "settings run commit-first on $e" jq -e --arg e "$e" '.hooks[$e][0].hooks[0].command | test("commit-first.sh")' "$S"; done
+echo more >> "$WT/js/board.js"
+stop() { run_hook commit-first.sh "$WT" "$(jq -nc --arg c "$WT" --arg e "$1" --arg a "$2" --argjson s "${3:-false}" '{hook_event_name:$e,cwd:$c,stop_hook_active:$s} + (if $a == "" then {} else {agent_type:$a} end)')"; }
+out=$(stop SubagentStop implementer)
+check "implementer held back" test "$(jq -r .decision <<< "$out")" = block
+check "told to commit its own files" grep -qF "Commit your work before you finish" <<< "$out"
+check "names the file" grep -qF "js/board.js" <<< "$out"
+check "designer held back too" test "$(stop SubagentStop designer | jq -r .decision)" = block
+check "second try is let go" test -z "$(stop SubagentStop implementer true)"
+check "a reviewer is never held" test -z "$(stop SubagentStop reviewer)"
+
+scenario "A swarm worker may not stop with uncommitted work either ($PTYPE)"
+check "no claim, no role: free" test -z "$(stop Stop "")"
+(cd "$WT" && .claude/own-task.sh docs/plans/score.json board >/dev/null)
+check "a session with a claim is held back" test "$(stop Stop "" | jq -r .decision)" = block
+git -C "$WT" commit -qam more
+check "nothing uncommitted: free" test -z "$(stop Stop "")"
+(cd "$WT" && .claude/own-task.sh --clear >/dev/null)
+
+scenario "A new session is told where it stands ($PTYPE)"
+check "settings run status on SessionStart" jq -e '.hooks.SessionStart[0].hooks[0].command | test("status.sh")' "$S"
+check "settings allow running it by hand" jq -e '.permissions.allow | index("Bash(.claude/hooks/status.sh)")' "$S"
+git -C "$WT" switch -q -c score
+(cd "$WT" && .claude/own-task.sh docs/plans/score.json board >/dev/null)
+git -C "$WT" commit -q --allow-empty -m "Story: Score (awaiting approval)"
+mkdir -p "$WT/tests/out"; printf 'story: Scoring adds a point\nunit: board.test.js > counts\n' > "$WT/tests/out/fails.txt"
+out=$(run_hook status.sh "$WT" "{\"hook_event_name\":\"SessionStart\",\"cwd\":\"$WT\"}")
+check "at most eight lines ($out)" test "$(wc -l <<< "$out")" -le 8
+check "branch and worktree" grep -qx "Branch score in a worktree, $(realpath "$WT") (1 other worktree; git worktree list)." <<< "$out"
+check "the claim and its files" grep -qF "Claimed: task board of docs/plans/score.json" <<< "$out"
+check "the claim's files" grep -qF "Files: js/board.js, tests/unit/board.test.js" <<< "$out"
+check "story awaits the OK" grep -qF "The story \"Score\" awaits the owner's OK" <<< "$out"
+check "the failures" grep -qF "The last test run left 2 failures in tests/out/fails.txt, first: story: Scoring adds a point" <<< "$out"
+check "the plan" grep -qxF "Plan docs/plans/score.json: 0 of 2 tasks merged." <<< "$out"
+check "run by hand: the same" test "$(cd "$WT" && .claude/hooks/status.sh < /dev/null)" = "$out"
+(cd "$WT" && .claude/own-task.sh --clear >/dev/null); git -C "$D" worktree remove --force "$WT"
+C=$TMP/clean-$PTYPE; init --type "$PTYPE" "$C" "Clean" >/dev/null 2>&1; git -C "$C" add -A; git -C "$C" commit -qm start
+out=$(run_hook status.sh "$C" "{\"cwd\":\"$C\"}")
+check "clean main: only the branch ($out)" test "$out" = "Branch main in the main checkout, $(realpath "$C")."
+
+scenario "Commands that throw away uncommitted work ask first ($PTYPE)"
+for r in 'Bash(git checkout --:*)' 'Bash(git checkout .)' 'Bash(git restore:*)' 'Bash(git clean:*)' 'Bash(git worktree remove --force:*)' 'Bash(git worktree remove -f:*)'; do
+  check "asks $r" jq -e --arg r "$r" '.permissions.ask | index($r)' "$S"
+done
+for r in 'Bash(git checkout:*)' 'Bash(git switch:*)' 'Bash(git worktree:*)'; do check "still allows $r" jq -e --arg r "$r" '.permissions.allow | index($r)' "$S"; done
+
+scenario "Playwright's MCP server works on a machine with no screen ($PTYPE)"
+M=$D/.mcp.json
+check ".mcp.json" jq -e . "$M"
+check "pinned at 0.0.87" jq -e '.mcpServers.playwright.args | index("@playwright/mcp@0.0.87")' "$M"
+check "headless" jq -e '.mcpServers.playwright.args | index("--headless")' "$M"
+check "enabled in settings" jq -e '.enabledMcpjsonServers | index("playwright")' "$S"
+done
+check "js uses Chromium" jq -e '.mcpServers.playwright.args | (index("--browser") as $i | .[$i + 1] == "chromium")' "$TMP/guard-js/.mcp.json"
+check "README: why js asks before push and java never" bash -c "grep -q '## Pushing: js asks, java never' '$KIT/README.md'"
+check "js asks before push" jq -e '.permissions.ask | index("Bash(git push:*)")' "$TMP/guard-js/.claude/settings.json"
+check "java denies push" jq -e '.permissions.deny | index("Bash(git push:*)")' "$TMP/guard-java/.claude/settings.json"
+
+scenario "The test-runner points at the probable file"
+TR=$TMP/guard-js/.claude/agents/test-runner.md
+check "reads tests/out/fails.txt" has "$TR" "tests/out/fails.txt"
+check "or Gradle's report" has "$TR" "build/test-results/test/*.xml"
+check "names the probable file" has "$TR" "probable file: <path>"
+check "the guide escalates after 3 tries" has "$TMP/guard-js/.claude/orchestra.md" "A test
+  failure still there after the 3 tries goes to \`reviewer\`"
+
+scenario "A JS slip shows up as soon as the file is saved"
+D=$TMP/guard-js
+check "settings run the syntax check after edits" jq -e '.hooks.PostToolUse[] | select(.matcher | test("Edit") and test("Write")) | .hooks[0].command | test("js-syntax.sh")' "$D/.claude/settings.json"
+check "java has no syntax hook" bash -c "! jq -e '.hooks.PostToolUse' '$TMP/guard-java/.claude/settings.json' && test ! -e '$TMP/guard-java/.claude/hooks/js-syntax.sh'"
+saved() { run_hook js-syntax.sh "$D" "$(jq -nc --arg c "$D" --arg f "$1" '{hook_event_name:"PostToolUse",tool_name:"Write",cwd:$c,tool_input:{file_path:$f}}')"; }
+printf 'var a = 1;\nvar b = ];\nvar c = 3;\n' > "$D/js/broken.js"
+out=$(saved "$D/js/broken.js")
+check "told at once" test "$(jq -r .decision <<< "$out")" = block
+check "names the file and line ($out)" grep -qF "Syntax error in js/broken.js, line 2: SyntaxError: Unexpected token" <<< "$out"
+check "relative path too" test "$(saved js/broken.js | jq -r .decision)" = block
+rm "$D/js/broken.js"
+check "a file that parses says nothing" test -z "$(saved "$D/js/main.js")"
+check "not .js says nothing" bash -c "printf '{{{' > '$D/style.css'; test -z \"\$(cd '$D' && jq -nc --arg f '$D/style.css' '{tool_input:{file_path:\$f}}' | .claude/hooks/js-syntax.sh)\""
+printf 'function (' > "$TMP/outside.js"
+check "outside the project says nothing" test -z "$(saved "$TMP/outside.js")"
+
+scenario "Working on the kit has its own rules and a skill for a new project type"
+check "kit CLAUDE.md: test-kit must pass" has "$KIT/CLAUDE.md" "\`./test-kit.sh\` must exit 0"
+check "kit CLAUDE.md: projects' files in template/" has "$KIT/CLAUDE.md" "What new projects get goes in \`template/\`"
+K=$KIT/.claude/skills/add-project-type/SKILL.md
+check "skill named" test "$(field "$K" name)" = add-project-type
+for w in TYPE NEXT CLAUDE.md designer.md settings.json orchestra.env test-kit.sh README.md docs/design.md; do check "skill lists $w" has "$K" "$w"; done
+check "init copies neither" bash -c "test ! -e '$TMP/guard-js/.claude/skills/add-project-type' && ! grep -q 'Claude Starter Kit: working rules' '$TMP/guard-js/CLAUDE.md'"
 
 if [ -n "$FULL" ]; then
   for t in $("$KIT/init.sh" --list-types | cut -d' ' -f1); do

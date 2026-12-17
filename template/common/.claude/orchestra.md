@@ -60,14 +60,23 @@ A small change (one file, obvious) needs no plan: story, then one `implementer`,
   - `swarm.sh` makes each worker's claim before it starts;
   - the main session is free unless it claims a task itself. `.claude/own-task.sh` shows
     the claim in a worktree, `--clear` drops it; claims are never committed.
-  The hook doesn't see shell commands that write files, so `review-swarm.sh` still rejects
-  any branch that strays before a model is asked; do the same check yourself
-  (`git diff --name-only <task-branch>...<branch>`) for in-session work.
+  The edit hook doesn't see shell commands that write files, so a second hook
+  (`.claude/hooks/own-commit.sh`) checks every changed file in the worktree against the
+  same rules when a `git commit` runs, and refuses the commit with the files to undo.
+  `review-swarm.sh` still rejects any branch that strays before a model is asked.
+- **Commit before you finish.** An `implementer` or `designer`, or a session with a claimed
+  task (a swarm worker), that tries to stop with uncommitted changes is sent back once to
+  commit them (`.claude/hooks/commit-first.sh`).
+- **Where am I?** Each session starts with a few lines from `.claude/hooks/status.sh`: the
+  branch and worktree, the claim here, a story awaiting the owner's OK, the last run's
+  failures, and plans with tasks not yet merged. Run it again any time for the same lines.
 - **Scoped context.** Give a worker its task, the contract and the files it names, not
   the whole repo or this conversation.
 - **Caps on every loop.** A worker gets 3 tries to make its tests pass, then stops and
   reports. A branch goes back from review at most 2 times. A headless worker gets 15
-  turns. When a cap is hit, ask the owner; don't start another round on your own.
+  turns. When a cap is hit, ask the owner; don't start another round on your own. A test
+  failure still there after the 3 tries goes to `reviewer` with `test-runner`'s report
+  (and its probable file) for a second opinion, before you ask the owner.
 - **Stubborn task?** After its retries, `./swarm.sh --best-of 2 docs/plans/<task>.json
   <task-id>` races it on Sonnet and Opus; `review-swarm.sh` keeps the first that passes.
 - **Nothing destructive.** No agent or script resets, force-deletes, rewrites or pushes a

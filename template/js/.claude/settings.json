@@ -3,6 +3,7 @@
   "permissions": {
     "allow": [
       "Bash(.claude/own-task.sh:*)",
+      "Bash(.claude/hooks/status.sh)",
       "Bash(./docker-test.sh:*)",
       "Bash(./run-tests.sh:*)",
       "Bash(jq:*)",
@@ -29,7 +30,13 @@
       "Bash(./plan-issues.sh:*)",
       "Bash(git push:*)",
       "Bash(git reset --hard:*)",
-      "Bash(git branch -D:*)"
+      "Bash(git branch -D:*)",
+      "Bash(git checkout --:*)",
+      "Bash(git checkout .)",
+      "Bash(git restore:*)",
+      "Bash(git clean:*)",
+      "Bash(git worktree remove --force:*)",
+      "Bash(git worktree remove -f:*)"
     ],
     "deny": [
       "Bash(git stash)",
@@ -49,7 +56,60 @@
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/own-files.sh"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/own-commit.sh"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/js-syntax.sh"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/commit-first.sh"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/commit-first.sh"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/status.sh"
+          }
+        ]
       }
     ]
-  }
+  },
+  "enabledMcpjsonServers": [
+    "playwright"
+  ]
 }
