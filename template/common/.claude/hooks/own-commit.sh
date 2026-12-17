@@ -30,7 +30,7 @@ while IFS= read -r -d '' entry; do
   [ -n "$out" ] || continue
   [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' <<< "$out")" = deny ] || continue
   bad+=("$path")
-  reasons+=("$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<< "$out" | sed 's/ edits only / commits only /')")
+  reasons+=("$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<< "$out" | sed -e 's/ edits only / commits only /' -e 's/ Ask the main session for any other file.//' -e 's/ Tell the main session what you need changed there.//')")
 done < <(git -C "$top" status --porcelain=v1 -z --untracked-files=all)
 [ ${#bad[@]} -gt 0 ] || exit 0
 
