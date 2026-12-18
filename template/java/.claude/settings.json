@@ -23,7 +23,8 @@
       "Bash(git merge:*)",
       "Bash(git bundle:*)",
       "Bash(git fetch:*)",
-      "Bash(soffice --headless:*)"
+      "Bash(soffice --headless:*)",
+      "Bash(npx @playwright/mcp@0.0.87 install-browser chrome-for-testing)"
     ],
     "ask": [
       "Bash(./plan-issues.sh:*)",

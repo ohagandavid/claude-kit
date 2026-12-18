@@ -21,6 +21,9 @@ Seeing the page:
   Playwright script and run it in the test container:
   `./docker-test.sh node <script>`; the screen helpers in tests/screens.js show how
   the page is opened.
+- The Playwright MCP server (`.mcp.json`) can also open a page and read its accessibility
+  tree. If it says its browser is not installed:
+  `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing` (once per machine, about 170 MB).
 
 Screens:
 - Every new or changed screen gets a scenario in tests/stories/screens.feature ending

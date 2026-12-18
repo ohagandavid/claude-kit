@@ -22,7 +22,9 @@ The page objects are yours alone (CLAUDE.md, "Java rules"):
 
 Seeing the page:
 - `./gradlew run` serves the app on http://localhost:8080/; the Playwright MCP server
-  (`.mcp.json`) can open it and read the page's accessibility tree.
+  (`.mcp.json`) can open it and read the page's accessibility tree. If it says its browser
+  is not installed: `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing`
+  (once per machine, about 170 MB).
 - `./gradlew playwright --args="codegen http://localhost:8080/"` suggests locators;
   `./gradlew playwright --args="show-trace build/traces/<name>.zip"` replays a failure.
 - Verify with `./gradlew test --tests '<Class>'` or `-Dcucumber.filter.name=<regex>`,

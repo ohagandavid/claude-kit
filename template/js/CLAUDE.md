@@ -81,6 +81,10 @@ The main session keeps steps 1, 6 to 8 and every word to the owner.
   CHROMIUM_PATH=/opt/pw-browsers/chromium ./run-tests.sh` (`/usr/bin/chromium` is found
   without `CHROMIUM_PATH`). Say in your reply that you did. A Chrome that isn't
   Playwright's own keeps its baselines in `chromium-host/`, apart from Docker's.
+- **Looking at the live page.** Playwright's MCP server (`.mcp.json`, headless Chromium)
+  opens a page and reads it between test runs. It needs its own browser build, fetched
+  once per machine (about 170 MB): `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing`.
+  If the server says the browser is not installed, run that; the settings allow it.
 - New feature → new story in `tests/stories/*.feature` (see `tests/README.md`).
 - If a tool is missing from the container, add it to `.devcontainer/Dockerfile`, and an
   npm package to `package.json` with `package-lock.json` (the image tag follows those
