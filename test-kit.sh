@@ -426,7 +426,7 @@ check "quick run is the test container" grep -qx 'QUICK_TEST_CMD="./docker-test.
 check "workers may run the test container only" grep -qx 'WORKER_BASH="Bash(./docker-test.sh:\*)"' "$E"
 check "review checklist in CLAUDE.md" has "$C" "## 6. Review checklist"
 for w in 'Thread.sleep' 'XPath' 'an empty test' 'fixed test user'; do check "checklist: $w" bash -c "sed -n '/## 6. Review checklist/,/## 7/p' '$C' | grep -qF '$w'"; done
-check "env and checklist are all that differ in .claude/ besides the designer and settings" bash -c "diff -rq '$J/.claude' '$JS/.claude' | grep -vE 'orchestra.env|designer.md|settings.json|js-syntax.sh' | grep -q . && exit 1 || exit 0"
+check "env and checklist are all that differ in .claude/ besides the designer and settings" bash -c "diff -rq '$J/.claude' '$JS/.claude' | grep -vE 'orchestra.env|designer.md|settings.json|js-syntax.sh|java-compile.sh|kit.json' | grep -q . && exit 1 || exit 0"
 
 scenario "Swarm a request across parallel workers (Java)"
 D=$(PTYPE=java newproj jsw <<< "$plan3")
@@ -483,13 +483,13 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
   "$TMP/ref-kit/init.sh" --type js "$TMP/plain-ref" "Plain Test" </dev/null >/dev/null 2>&1
   init --type js "$TMP/plain-now" "Plain Test" >/dev/null 2>&1
-  for f in $mine; do rm -f "$TMP/plain-ref/$f" "$TMP/plain-now/$f"; done
+  for f in $mine .claude/kit.json; do rm -f "$TMP/plain-ref/$f" "$TMP/plain-now/$f"; done # kit.json names the kit's commit
   find "$TMP/plain-ref" "$TMP/plain-now" -mindepth 1 -type d -empty -not -path "*/.git/*" -delete
   check "same files, same bytes as the JS orchestra merge makes" diff -r --exclude=.git "$TMP/plain-ref" "$TMP/plain-now"
   # git keeps only the executable bit; the other mode bits follow whoever's umask wrote the files
@@ -865,7 +865,7 @@ check "the guide escalates after 3 tries" has "$TMP/guard-js/.claude/orchestra.m
 scenario "A JS slip shows up as soon as the file is saved"
 D=$TMP/guard-js
 check "settings run the syntax check after edits" jq -e '.hooks.PostToolUse[] | select(.matcher | test("Edit") and test("Write")) | .hooks[0].command | test("js-syntax.sh")' "$D/.claude/settings.json"
-check "java has no syntax hook" bash -c "! jq -e '.hooks.PostToolUse' '$TMP/guard-java/.claude/settings.json' && test ! -e '$TMP/guard-java/.claude/hooks/js-syntax.sh'"
+check "java has no js syntax hook (it compiles instead)" bash -c "! grep -q js-syntax '$TMP/guard-java/.claude/settings.json' && test ! -e '$TMP/guard-java/.claude/hooks/js-syntax.sh'"
 saved() { run_hook js-syntax.sh "$D" "$(jq -nc --arg c "$D" --arg f "$1" '{hook_event_name:"PostToolUse",tool_name:"Write",cwd:$c,tool_input:{file_path:$f}}')"; }
 printf 'var a = 1;\nvar b = ];\nvar c = 3;\n' > "$D/js/broken.js"
 out=$(saved "$D/js/broken.js")
@@ -1118,6 +1118,7 @@ EOF
     echo "  what Claude Code sent the hooks:"; sed 's/^/    /' "$G"
     echo "  the session said: $(jq -r '.result // empty' "$L/result.json" 2>/dev/null | head -c 600)$(head -c 300 "$L/err.txt")"
   }
+  LIVE_FAIL_BEFORE=$FAIL
   live "the session ran" jq -e '.subtype == "success"' "$L/result.json"
 
   scenario "Live, a subagent's worktree has the unpushed plan"
@@ -1139,6 +1140,197 @@ EOF
   live "at its stop too" test -n "$(sent '.e == "SubagentStop" and .agent_type == "implementer" and (.cwd | test("/\\.claude/worktrees/"))')"
   live "the main session has no agent_type" test -n "$(sent '.e == "PreToolUse" and .agent_type == null')"
   echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
+
+  scenario "The kit records the Claude Code version its live check passed on"
+  V=$KIT/docs/claude-code-version.txt
+  if [ "$FAIL" -eq "$LIVE_FAIL_BEFORE" ]; then
+    printf '%s\t%s\n' "$("$REAL_CLAUDE" --version | awk '{print $1}')" "$(date +%F)" > "$V"
+    check "the version and the date are recorded" grep -qE "^[0-9]+\.[0-9]+\.[0-9]+	$(date +%F)$" "$V"
+    echo "live: passed on Claude Code $(cut -f1 "$V"); recorded in docs/claude-code-version.txt (commit it)."
+  else
+    echo "live: a check failed, so docs/claude-code-version.txt is left as it was."
+  fi
+fi
+
+# ---------- Six more automations (tests/stories/six-automations.feature) ----------
+for PTYPE in js java; do
+D=$(PTYPE=$PTYPE newproj six-$PTYPE <<< "$plan_score")
+cp "$D/docs/plans/feature.json" "$D/docs/plans/score.json"; cp "$D/docs/plans/feature.md" "$D/docs/plans/score.md"
+ST=tests/stories/score.feature
+printf 'Feature: Keep the score\n  Scenario: A point\n    Then the count is 1\n' > "$D/$ST"
+git -C "$D" add -A && git -C "$D" commit -qm "Story: Keep the score (awaiting approval)"
+
+scenario "A story still awaiting the owner's OK can be amended ($PTYPE)"
+check "the main session may edit it" allowed "$D" "" "$D/$ST"
+check "the story-writer may edit it" allowed "$D" story-writer "$D/$ST"
+check "the next session is told it waits" grep -qF 'The story "Keep the score" awaits the owner' <<< "$(cd "$D" && .claude/hooks/status.sh < /dev/null)"
+
+scenario "An approved story is locked ($PTYPE)"
+echo work > "$D/work.txt"; git -C "$D" add -A && git -C "$D" commit -qm "Work on the score"
+for a in "" test-runner helper; do
+  out=$(hook "$D" "$a" "$D/$ST")
+  check "${a:-the main session} is refused ($out)" grep -q '^deny: ' <<< "$out"
+done
+check "the reason: approved, locked" grep -qF "$ST is an approved story: work was committed after it, so it is locked." <<< "$out"
+check "the reason: the story-writer and the OK again" grep -qF "goes through the story-writer and the owner's OK again" <<< "$out"
+check "an implementer with no claim is still told to claim" refused "$D" implementer "$D/$ST" "Claim a task first"
+check "the placeholder's story is locked too" refused "$D" "" "$D/tests/stories/counter.feature" "is an approved story"
+check "other files stay free" allowed "$D" "" "$D/work.txt"
+
+scenario "The story-writer reopens an approved story, and it waits for the OK again ($PTYPE)"
+check "the story-writer may edit it" allowed "$D" story-writer "$D/$ST"
+echo "    And the page says \"x\"" >> "$D/$ST"
+out=$(commit_hook "$D" story-writer "git commit -am 'Tidy the story'")
+check "a commit with another message is refused ($out)" grep -q '^deny: ' <<< "$out"
+check "the reason names the message" grep -qF 'Story: <name> (awaiting approval)' <<< "$out"
+check "the right message goes through" test "$(commit_hook "$D" story-writer "git commit -am \"Story: Keep the score (awaiting approval)\"")" = allow
+git -C "$D" commit -qam "Story: Keep the score (awaiting approval)"
+check "and the next session is told it waits" grep -qF 'The story "Keep the score" awaits the owner' <<< "$(cd "$D" && .claude/hooks/status.sh < /dev/null)"
+check "open again: the main session may amend it" allowed "$D" "" "$D/$ST"
+
+scenario "Stories a task owns, and new stories, are not locked ($PTYPE)"
+git -C "$D" commit -q --allow-empty -m "Work again"
+check "locked again" refused "$D" "" "$D/$ST" "is an approved story"
+(cd "$D" && .claude/own-task.sh --files "$ST" >/dev/null)
+check "a task that owns the story may edit it" allowed "$D" designer "$D/$ST"
+check "and the main session, having claimed it" allowed "$D" "" "$D/$ST"
+(cd "$D" && .claude/own-task.sh --files work.txt >/dev/null)
+check "a task that does not own it may not" refused "$D" designer "$D/$ST" "not one of the files claimed here"
+(cd "$D" && .claude/own-task.sh --clear >/dev/null)
+check "a story git does not know yet: the main session" allowed "$D" "" "$D/tests/stories/brand-new.feature"
+check "a story git does not know yet: the story-writer" allowed "$D" story-writer "$D/tests/stories/brand-new.feature"
+check "the orchestra says how the lock works" has "$D/.claude/orchestra.md" "**An approved story is locked.**"
+check "the story-writer is told" grep -q "waits for the owner's OK again" "$D/.claude/agents/story-writer.md"
+
+scenario "The lock covers shell edits at the commit ($PTYPE)"
+echo "    And more" >> "$D/$ST"
+out=$(commit_hook "$D" "" "git commit -am sneaky")
+check "the main session's commit is refused ($out)" grep -q '^deny: ' <<< "$out"
+check "naming the story" grep -qF "$ST is an approved story" <<< "$out"
+check "the story-writer's is not, with the right message" test "$(commit_hook "$D" story-writer "git commit -am 'Story: Keep the score (awaiting approval)'")" = allow
+git -C "$D" checkout -q -- "$ST"
+
+scenario "A project remembers what it was made from ($PTYPE)"
+K=$D/.claude/kit.json
+check "kit.json" jq -e --arg t "$PTYPE" '.type == $t and .name == "Swarm Test" and .slug == "swarm-test"' "$K"
+check "the kit's commit" test "$(jq -r .kit_commit "$K")" = "$(git -C "$KIT" rev-parse --short HEAD)"
+check "init leaves an existing one alone" bash -c "echo '{\"type\":\"mine\"}' > '$K' && '$KIT/init.sh' --type $PTYPE '$D' 'Swarm Test' </dev/null >/dev/null 2>&1; jq -e '.type == \"mine\"' '$K'"
+
+scenario "The owner asks what the kit has gained ($PTYPE)"
+SK=$D/.claude/skills/sync-from-kit/SKILL.md
+check "the skill" test "$(field "$SK" name)" = sync-from-kit
+check "only the owner starts it" test "$(field "$SK" disable-model-invocation)" = true
+check "it takes the kit's path" has "$SK" '$ARGUMENTS'
+check "a fresh project in a scratch folder" has "$SK" 'init.sh --type <type> <scratch>/fresh "<Name>" <slug>'
+for w in '**The project lacks**' '**They differ**' '**Only the project has**'; do check "list: $w" has "$SK" "$w"; done
+
+scenario "Nothing is merged without the owner ($PTYPE)"
+check "proposes and stops" has "$SK" "**Propose and stop.**"
+check "waits for the OK" has "$SK" "Wait for the owner's OK"
+check "deliberate changes merged by hand" grep -q "never replaced" "$SK"
+check "the full tests after" has "$SK" './docker-test.sh'
+check "records the kit's new commit" has "$SK" 'git -C <kit> rev-parse --short HEAD'
+check "never pushes" has "$SK" "Never push."
+
+scenario "A project older than kit.json can still sync ($PTYPE)"
+check "reads the type from CLAUDE.md" has "$SK" 'CLAUDE.md'"'"'s "Project type" line'
+check "asks when it cannot tell" grep -q "ask the owner if you cannot tell" "$SK"
+done
+
+# ---------- 2. the Java compile check
+J6=$TMP/six-java
+scenario "A Java slip shows up as soon as the file is saved"
+check "settings run it after edits" jq -e '.hooks.PostToolUse[0].hooks[0].command | test("java-compile.sh")' "$J6/.claude/settings.json"
+check "on Edit and Write" jq -e '.hooks.PostToolUse[0].matcher | test("Edit") and test("Write")' "$J6/.claude/settings.json"
+check "the hook is executable" test -x "$J6/.claude/hooks/java-compile.sh"
+check "js projects do not get it" test ! -e "$TMP/six-js/.claude/hooks/java-compile.sh"
+check "CLAUDE.md says so" has "$J6/CLAUDE.md" "**A slip shows at the save.**"
+saved_java() { run_hook java-compile.sh "$1" "$(jq -nc --arg c "$1" --arg f "$2" '{hook_event_name:"PostToolUse",tool_name:"Write",cwd:$c,tool_input:{file_path:$f}}')"; }
+if [ -z "$GRADLE" ]; then
+  echo "skip: --no-gradle (the compile check needs a real Gradle run)"
+elif ! java -version 2>&1 | grep -qE 'version "(2[1-9]|[3-9][0-9])'; then
+  echo "skip: no Java 21 or later on this machine to compile with"
+else
+  A6=$J6/src/main/java/swarm/test/App.java
+  check "a file that compiles says nothing" test -z "$(saved_java "$J6" "$A6")"
+  sed -i 's/private App() {}/private App() {} int a = "no"; int b = "no"; int c = "no"; int d = "no";/' "$A6"
+  out=$(saved_java "$J6" "$A6")
+  check "a slip is sent back ($out)" test "$(jq -r .decision <<< "$out")" = block
+  check "the file and the line" grep -qE 'src/main/java/swarm/test/App.java:[0-9]+: ' <<< "$out"
+  check "the compiler's message" grep -qF 'incompatible types' <<< "$out"
+  check "three errors at most, and how many more" grep -qF '(and 1 more)' <<< "$out"
+  git -C "$J6" checkout -q -- src/main/java/swarm/test/App.java
+fi
+
+scenario "The check costs little and never blocks"
+H6=$J6/.claude/hooks/java-compile.sh
+check "Gradle's incremental compile, main and test, offline" grep -qF './gradlew -q --offline --console=plain compileTestJava' "$H6"
+check "90 seconds at most" grep -qF 'timeout 90' "$H6"
+check "another file type says nothing" test -z "$(saved_java "$J6" "$J6/README.md")"
+check "a .java file outside the project says nothing" bash -c "echo 'class X {' > '$TMP/X.java'; test -z \"\$(cd '$J6' && jq -nc --arg f '$TMP/X.java' '{tool_input:{file_path:\$f}}' | .claude/hooks/java-compile.sh)\""
+check "without Java it says nothing" test -z "$(cd "$J6" && jq -nc --arg f "$J6/src/main/java/swarm/test/App.java" '{tool_input:{file_path:$f}}' | PATH=$(without java) .claude/hooks/java-compile.sh)"
+
+# ---------- 3. the hook auditor (the kit only)
+scenario "The kit has an auditor for its hooks"
+HA=$KIT/.claude/agents/hook-auditor.md
+check "the agent" test "$(field "$HA" name)" = hook-auditor
+check "on Opus" test "$(field "$HA" model)" = opus
+check "reads and runs, never edits" test "$(field "$HA" tools)" = "Read, Glob, Grep, Bash"
+check "init.sh does not copy it" test ! -e "$TMP/six-js/.claude/agents/hook-auditor.md"
+check "the kit's CLAUDE.md says when to run it" has "$KIT/CLAUDE.md" "run the \`hook-auditor\` subagent"
+
+scenario "The auditor reports ways round a hook as tests"
+for w in 'scratch project' 'quoting' 'every operator' '`--output`' '`git -C`' 'symlinks' '**Ways round**' '**Refused in error**' '**Held**' 'a row for `test-kit.sh`' 'You never edit a file of the kit'; do
+  check "auditor: $w" has "$HA" "$w"
+done
+
+scenario "Its first audit is part of this story"
+check "the audit's findings are in the design doc" grep -q "The first audit" "$KIT/docs/design.md"
+
+# ---------- 5. the Claude Code upgrade check (the kit only)
+scenario "The owner asks whether Claude Code has moved on"
+UC=$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md
+check "the skill" test "$(field "$UC" name)" = claude-code-upgrade-check
+check "init.sh does not copy it" test ! -e "$TMP/six-js/.claude/skills/claude-code-upgrade-check"
+check "compares the versions" has "$UC" 'Compare `claude --version` with the first field of `docs/claude-code-version.txt`'
+check "the same: runs nothing" has "$UC" "run nothing"
+check "asks before spending" has "$UC" "**wait for their OK**"
+check "runs the live check" has "$UC" './test-kit.sh --no-gradle --live'
+check "reports what Claude Code really sent" grep -q "what Claude Code really sent" "$UC"
+check "the live run writes the version itself" grep -q 'claude-code-version.txt' "$KIT/test-kit.sh"
+check "a version is on record" grep -qE '^[0-9]+\.[0-9]+\.[0-9]+	[0-9]{4}-[0-9]{2}-[0-9]{2}$' "$KIT/docs/claude-code-version.txt"
+
+scenario "It checks the Playwright MCP pin too"
+check "compares with the newest published" has "$UC" 'npm view @playwright/mcp version'
+check "never changes the pin" has "$UC" "never change the pin"
+
+# ---------- 6. library docs for Java agents
+scenario "Java agents can look up the pinned libraries"
+check "the Context7 server, pinned" jq -e '.mcpServers.context7 | .command == "npx" and (.args[0] | test("^@upstash/context7-mcp@[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$J6/.mcp.json"
+check "enabled in the settings" jq -e '.enabledMcpjsonServers | index("context7")' "$J6/.claude/settings.json"
+check "js projects do not get it" bash -c "! grep -q context7 '$TMP/six-js/.mcp.json' '$TMP/six-js/.claude/settings.json'"
+check "CLAUDE.md: look it up before guessing" has "$J6/CLAUDE.md" "**Look an API up before you guess at it.**"
+check "for the pinned versions" grep -q 'the version `build.gradle.kts` pins' "$J6/CLAUDE.md"
+
+scenario "What leaves the machine is said"
+check "CLAUDE.md says what is sent" grep -q "sends the library's name and your question" "$J6/CLAUDE.md"
+check "and what is not" grep -q "nothing of this project's code" "$J6/CLAUDE.md"
+check "and how to switch it off" has "$J6/CLAUDE.md" 'out of `enabledMcpjsonServers`'
+check "the README says so too" grep -q "Context7's service" "$KIT/README.md"
+
+scenario "The kit proves the server answers"
+if [ -z "$FULL" ]; then
+  echo "skip: starting the Context7 server needs --full"
+else
+  mkdir -p "$TMP/c7"
+  mapfile -t c7 < <(jq -r '.mcpServers.context7.args[]' "$J6/.mcp.json")
+  tools=$({ printf '%s\n' \
+      '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"kit-test","version":"0"}}}' \
+      '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+    sleep 15; } | (cd "$TMP/c7" && timeout 60 "$(jq -r '.mcpServers.context7.command' "$J6/.mcp.json")" "${c7[@]}" 2>"$TMP/c7/err.txt") \
+    | jq -r 'select(.id == 2) | .result.tools[].name' | tr '\n' ' ')
+  check "it lists its tools ($tools$(head -c 200 "$TMP/c7/err.txt" | tr '\n' ' '))" grep -q 'query-docs' <<< "$tools"
+  check "one to find a library" grep -q 'resolve-library-id' <<< "$tools"
 fi
 
 # ---------- The code has a plan (tests/stories/code-plan.feature) ----------
@@ -1281,7 +1473,7 @@ fi
 
 scenario "Java's MCP server uses Chromium, like js's"
 check "java: headless Chromium" jq -e '.mcpServers.playwright.args == ["@playwright/mcp@0.0.87", "--headless", "--browser", "chromium"]' "$JF/.mcp.json"
-check "the same as js" cmp "$JF/.mcp.json" "$JFS/.mcp.json"
+check "the same Playwright server as js" test "$(jq -c '.mcpServers.playwright' "$JF/.mcp.json")" = "$(jq -c '.mcpServers.playwright' "$JFS/.mcp.json")"
 
 for PTYPE in js java; do
   D=$TMP/jf-$PTYPE
