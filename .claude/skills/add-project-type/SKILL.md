@@ -25,7 +25,8 @@ new type is, how it is tested, and what its placeholder app does. After the owne
    on Stop and SubagentStop, `status.sh` on SessionStart), `"worktree": {"baseRef": "head"}`
    (without it a subagent's worktree starts from the remote's main and lacks the plan), and
    `enabledMcpjsonServers` if it has `.mcp.json`.
-   A type-only hook goes in `template/<type>/.claude/hooks/`, like js's `js-syntax.sh`.
+   A type-only hook goes in `template/<type>/.claude/hooks/`, like js's `js-syntax.sh` and
+   java's `java-compile.sh`: give the type a check that runs as each file is saved.
 5. **`.claude/orchestra.env`**: `TEST_CMD` (the full run before each swarm merge),
    `QUICK_TEST_CMD`, `WORKER_BASH` (only the test commands a headless worker needs).
 6. **`docker-test.sh`** and a **placeholder app** whose tests, stories and design doc pass,

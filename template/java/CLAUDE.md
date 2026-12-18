@@ -90,6 +90,14 @@ objects), or the swarm scripts (3), `test-runner` (3, 4, 6), `reviewer` before e
   opens a page and reads it between test runs. It needs its own browser build, fetched
   once per machine (about 170 MB): `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing`.
   If the server says the browser is not installed, run that; the settings allow it.
+- **Look an API up before you guess at it.** The Context7 server (`.mcp.json`) has the
+  documentation of Playwright for Java and Cucumber-JVM: resolve the library, then ask about
+  the version `build.gradle.kts` pins. A lookup sends the library's name and your question
+  to Context7's service and nothing of this project's code; to switch it off, take
+  `context7` out of `enabledMcpjsonServers` in `.claude/settings.json`.
+- **A slip shows at the save.** After each edit of a `.java` file a hook compiles the project
+  (Gradle, offline, a second or two) and comes back with the file, the line and the
+  compiler's words when it does not compile.
 - New feature → new story in `tests/stories/*.feature` (see `tests/README.md`), with step
   definitions in `src/test/java/__pkgpath__/steps/`.
 - A new library goes in `build.gradle.kts` (Maven Central). When Playwright's version

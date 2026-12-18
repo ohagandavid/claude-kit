@@ -22,4 +22,10 @@ into a new project, so these rules and `.claude/` here never reach one.
 - **Merge to `main` locally**, re-run `./test-kit.sh` there; never push without the owner's OK.
 - Shell scripts are bash with `set -eu` where they can stop on error; hooks never fail
   closed on a missing tool (they say so and let the action through). Comments say why.
+- **When a hook changes** (any file in `template/**/hooks/`), run the `hook-auditor` subagent
+  on it before the merge; each way round it finds is fixed, with its row added to
+  `test-kit.sh`, or listed for the owner with the reason it stays.
+- **When Claude Code has moved on**: the `/claude-code-upgrade-check` skill compares its
+  version with `docs/claude-code-version.txt` (the version the live check last passed on)
+  and, with the owner's OK, runs the live check again.
 - A new project type: the `/add-project-type` skill.

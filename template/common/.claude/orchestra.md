@@ -64,6 +64,12 @@ A small change (one file, obvious) needs no plan: story, then one `implementer`,
   (`.claude/hooks/own-commit.sh`) checks every changed file in the worktree against the
   same rules when a `git commit` runs, and refuses the commit with the files to undo.
   `review-swarm.sh` still rejects any branch that strays before a model is asked.
+- **An approved story is locked.** While a story's own commit ("Story: ... (awaiting
+  approval)") is the branch's last, the main session or the `story-writer` may amend it as the
+  owner asks. Once work is committed after it, `own-files.sh` refuses changes to it: hand the
+  change to the `story-writer`, whose commit must again say "(awaiting approval)", and wait
+  for the owner. A story file a plan's task owns (a shared `screens.feature`), and a story
+  git does not know yet, are not locked.
 - **Readers only read.** `reviewer`, `planner` and `story-writer` get the few git commands
   their job needs and nothing else (`.claude/hooks/agent-bash.sh`): `git diff`, `log`, `show`
   and `status` for the reviewer, `log`, `diff` and `status` for the planner, `status`, `log`,

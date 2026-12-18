@@ -145,6 +145,52 @@ One thing to know about that command: Playwright tidies its browser folder when 
 
 `./test-kit.sh --full` now proves both: it starts two Java worktrees' Docker runs together from an empty Gradle cache and expects both to pass with no lock timeout, and for each type it starts the MCP server exactly as `.mcp.json` says, speaks the protocol to it, and expects the page it asked for back (fetching the browser first if the server says it is missing). The plain run starts no server and downloads nothing.
 
+## Six more automations
+
+**The story lock.** Nothing marked a story as approved, so anyone could edit one after the owner's OK. The kit reads approval from the history it already keeps: a story is open while its own commit, "Story: ... (awaiting approval)", is the branch's last, and locked once anything is committed after it. `own-files.sh` then refuses an edit to it from the main session and every agent but two: the `story-writer`, and an agent whose claimed task owns the file in its plan (a shared `screens.feature`). A claim made with `--files` has no plan behind it and does not open the lock. A story that is not yet in the last commit is free. The commit guard asks the same hook, so a story changed or deleted by a shell command is refused at the commit; and when the `story-writer` commits a story, the first `-m` must be exactly "Story: <name> (awaiting approval)" and the commit a new one (or an amendment of a commit that already waits), which reopens the story and makes the next session's first lines say it waits.
+
+**The Java compile check.** `java-compile.sh` runs after each Edit or Write of a `.java` file: `./gradlew -q --offline compileTestJava`, Gradle's incremental compile of the main and test sources. When it fails, the agent is sent the file, the line and the compiler's message, three errors at most and the number of the rest. Warm, it takes under two seconds when the code compiles and about three when it does not. It says nothing without `jq` or Java, when Gradle cannot run offline yet, when the output holds no compiler error, and after 90 seconds.
+
+**The hook auditor.** `.claude/agents/hook-auditor.md`, in the kit only, is an Opus subagent with tools to read and to run commands. It makes a scratch project with `init.sh`, feeds a hook events as `test-kit.sh` does, and tries to get past it; it reports ways round, honest work refused in error, and what held, each way round with the input, what the hook said and a row for `test-kit.sh`. The kit's `CLAUDE.md` says to run it whenever a hook changes.
+
+**The first audit** ran on `agent-bash.sh`, `own-commit.sh` and `own-files.sh` (31 turns, $1.41) and found ways round all three. Each was checked by running it, and each fixed one is now a row in `test-kit.sh`.
+
+Table: What the first audit found
+| Hook | Way round | Now |
+| --- | --- | --- |
+| `agent-bash.sh` | `git diff --out""put=f`: quotes inside a word hid `--output` from the check, and the reading agent wrote a file | The hook builds the words a shell would make, quotes removed, and checks those |
+| `agent-bash.sh` | In zsh, the shell Claude Code uses on this machine, `git log =(cmd)` and a glob qualifier `*(e:'cmd':)` run a command | A bracket outside quotes refuses the command, and so does a `$` outside single quotes |
+| `own-commit.sh` | A commit spelt `git --no-pager commit`, `"git" commit`, `commi"t"`, `/usr/bin/git commit` or through `-c alias.c=commit` was not seen as one | Quotes are taken off before the command is read; any path to git and any options count; an alias made on the command line counts |
+| `own-commit.sh` | `git -C ../other commit` and `cd ../other && git commit` were judged by the worktree the session stood in | Every worktree the command names is checked by its own rules and claim |
+| `own-commit.sh` | The story-writer's message check passed "(awaiting approval)" anywhere in the command, and `--amend` onto a code commit | The first `-m` must be the whole subject; `--amend` only onto a commit that already waits |
+| `own-files.sh` | Any agent could write `.git/config` or `.git/hooks/pre-commit`, and a setting there (`core.fsmonitor`) ran a command at its next allowed `git status` | A path inside git's own folder is refused for every agent and the main session |
+| `own-files.sh` | A `--files` claim on an approved story opened the lock; deleting an approved story passed; a new story staged with `git add` was refused as "approved" | The lock asks whether the story is in the last commit, not in the index, and `--files` claims do not open it |
+
+Rereading the fixed hooks turned up two more, fixed the same way: a commit spelt with a backslash (`git comm\it`), and an approved story renamed away with `git mv`, which the lock now sees as the old file leaving.
+
+**The second audit** ran on the fixed hooks (26 turns, $1.66; a first try was cut off by the account's usage limit). Every fix from the first audit held under variations, and `own-files.sh` held on everything tried: git's folder by every path and symlink, the story lock by every spelling. It found one more way round the reading agents' hook and a class of them round the commit guard.
+
+Table: What the second audit found
+| Hook | Way round | Now |
+| --- | --- | --- |
+| `agent-bash.sh` | Brace expansion builds a word after the hook has looked: `git diff --{output=f,stat}` | A brace outside quotes refuses the command (`"HEAD@{1}"` goes in quotes) |
+| `own-commit.sh` | More spellings of a commit: an option with its value as a separate word (`--work-tree . commit`), a redirect straight after the word, `git-commit` by its path, an alias set through `GIT_CONFIG_*` | All counted as commits; and a search for the words "git commit" no longer is |
+| `own-commit.sh` | The worktree a commit lands in: `cd -P`, `cd .. && cd other`, two `-C`, `pushd`, `env -C`, `--work-tree=` | The command's moves are followed in order, each from where the last led |
+| `own-commit.sh` | `chmod 644` on `own-files.sh` made the guard skip the worktree | The guard runs the hook with bash, executable or not |
+| `own-commit.sh` | The story-writer's subject: `-m Code -m "Story: ..."`, `--message=`, `--squash`, `--am` for `--amend` | The command is read into its words: the first message of any spelling must be the waiting subject, options that take the message from elsewhere are refused, and git's short forms of `--amend` count |
+
+What the second audit showed about the commit guard is a limit, not a list. It reads a command's text before the shell does, so it catches the commit as Claude writes it and the slips around it; an agent with a whole shell can still commit in ways no reading of text will see (`c=commit; git $c`, `echo commit | xargs git`, a script, git's plumbing) or edit the guard's own file. The guard now says so in its last lines. It is one of three checks and not the gate: `review-swarm.sh` compares every branch's files with its task before any merge, and the reviewer reads every diff. A check on git's own side (a `pre-commit` hook that reads the worktree's claim) would see every spelling for a claimed task; that is a story of its own.
+
+A third audit, after these fixes, was not run: the kit's tests replay every reported input, and the live check passed again after the last change.
+
+Left for the owner, each with its reason. An alias kept in git's config (`git config alias.c commit`, then `git c`) is a commit the guard does not see, like the plumbing below. A commit made without `git commit` (`git commit-tree` with `update-ref`, or work brought in by `git merge` and `git cherry-pick`) is not checked: it takes deliberate plumbing, and the reviewer and `review-swarm.sh` still read every branch before it merges. On a disk that ignores case (macOS), `Tests/Stories/x.feature` would reach a locked story by another spelling; this machine is Linux and it was not tried. And three honest commands are refused by the reading agents' hook, by design: a commit message with a line break or a here-document (the agents are told to use `-m "..."`, and a second `-m` is allowed), a backslash in a search pattern, and `git --no-pager`.
+
+**Sync from the kit.** `init.sh` now writes `.claude/kit.json` (type, name, slug, the kit's commit), never overwriting one. The `/sync-from-kit <kit>` skill, which only the owner can start (`disable-model-invocation`), makes a fresh project of the same type, name and slug from the kit as it is now, in a scratch folder, and compares. It reports what the project lacks, what differs (with a reading of whether the project's side is a deliberate change or an older kit) and what is the project's own, proposes what to take, and stops for the owner's OK. After it, files are copied or merged by hand on a branch, the full tests run, and `kit.json` records the kit's new commit. A project with no `kit.json`, such as Lightlag, has its type read from `CLAUDE.md`.
+
+**The Claude Code upgrade check.** `./test-kit.sh --live`, when every live check passes, writes the Claude Code version and the date to `docs/claude-code-version.txt` (2.1.352 on 2026-12-18); a failed run leaves the file. The `/claude-code-upgrade-check` skill, in the kit only, compares `claude --version` with it: the same, it runs nothing; different, it asks before spending the 10 to 15 cents, runs the live check and reports each failed check with what Claude Code really sent. It also compares the pinned `@playwright/mcp` and `@upstash/context7-mcp` versions with the newest published and reports, never changing a pin.
+
+**Library docs for Java agents.** The Java type's `.mcp.json` also starts the Context7 documentation server (`@upstash/context7-mcp@4.9.15`, enabled in the settings), which has two tools, one to find a library and one to ask its documentation. `CLAUDE.md` tells agents to look up Playwright for Java and Cucumber-JVM there before guessing at an API, and says what leaves the machine: the library's name and the question, nothing of the project's code. Taking `context7` out of `enabledMcpjsonServers` switches it off. `./test-kit.sh --full` starts the server as the project would and expects its tools.
+
 ## The code has a plan
 
 Lightlag's `CLAUDE.md` gained one section after the kit was split from it: "The code has a plan: read it before adding to it". It points at a map of the code and at a story that fails any run that breaks the plan. The kit now gives every new project the same three things.

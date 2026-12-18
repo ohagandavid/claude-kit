@@ -4,7 +4,9 @@
 #   - planner, story-writer, doc-writer: only docs/plans/, tests/stories/, docs/ (their lanes);
 #   - implementer, designer: must claim a task first (.claude/own-task.sh), then only its files,
 #     never the plan's contract;
-#   - the main session and other agents: free, unless a task is claimed in that worktree.
+#   - the main session and other agents: free, unless a task is claimed in that worktree;
+#   - an approved story (tests/stories/*.feature with work committed after it) is locked: only
+#     the story-writer, or a task whose plan owns the file, changes it.
 # Files outside this project are never checked. Shell commands that write files are not seen.
 input=$(cat)
 if ! command -v jq >/dev/null; then
@@ -18,6 +20,20 @@ cwd=$(field '.cwd')
 [ -n "$file" ] || exit 0
 case $file in /*) ;; *) file=${cwd:-$PWD}/$file ;; esac
 file=$(realpath -m "$file")
+
+# git's own folder: a line in .git/config or a script in .git/hooks runs at the next git
+# command anyone makes, which would undo every limit here, and git answers "not a worktree"
+# for a path inside it, so it is looked for by name. Nobody edits it as a file.
+case $file/ in
+  */.git/*)
+    gtop=${file%%/.git/*}
+    [ "$gtop" != "$file" ] || gtop=${file%/.git}
+    if [ -f "$gtop/.claude/hooks/own-files.sh" ]; then
+      jq -nc --arg r "${file#"$gtop"/} is inside git's own folder, which is not edited as a file: a setting or hook there runs with the next git command. Use git's commands, or ask the owner." \
+        '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+      exit 0
+    fi ;;
+esac
 
 # The worktree the file is in, if it is one of this kit's projects.
 d=$(dirname "$file")
@@ -44,6 +60,21 @@ covered() {
   return 1
 }
 
+# The story lock. A story that is in the branch's last commit's tree is still open while its
+# own commit, "Story: ... (awaiting approval)", is the branch's last: the owner may be asking
+# for changes. Once anything is committed after it, the owner has said yes and work has begun,
+# so a change to it (or deleting it) is a new question for the owner. The story-writer passes
+# by its lane; a task whose plan owns the file is judged by its claim; a claim made with
+# --files has no plan behind it and does not open the lock. A story not committed yet is free.
+story_lock() {
+  case $rel in tests/stories/*.feature) ;; *) return 0 ;; esac
+  git -C "$top" cat-file -e "HEAD:$rel" 2>/dev/null || return 0
+  if [ "$(git -C "$top" log -1 --format=%H -- "$rel")" = "$(git -C "$top" rev-parse HEAD 2>/dev/null)" ]; then
+    case $(git -C "$top" log -1 --format=%s) in "Story: "*" (awaiting approval)") return 0 ;; esac
+  fi
+  deny "$rel is an approved story: work was committed after it, so it is locked. A change to it goes through the story-writer and the owner's OK again: hand the change to the story-writer, which commits it as \"Story: <name> (awaiting approval)\"."
+}
+
 lane=
 case $agent in
   planner) lane=docs/plans/ ;;
@@ -60,6 +91,7 @@ if [ ! -f "$claim" ]; then
     implementer|designer)
       deny "Claim a task first: .claude/own-task.sh docs/plans/<task>.json <task-id> (in this worktree), or for a small change with no plan: .claude/own-task.sh --files <file>,<file>." ;;
   esac
+  story_lock
   exit 0
 fi
 
@@ -67,6 +99,7 @@ fix="Fix the claim with .claude/own-task.sh <plan> <task-id>, or drop it with .c
 jq -e . "$claim" >/dev/null 2>&1 || deny "The task claim in this worktree cannot be read. $fix"
 plan=$(jq -r '.plan // empty' "$claim")
 if [ -z "$plan" ]; then
+  story_lock
   files=$(jq -r '.files // [] | .[]' "$claim")
   covered "$files" && exit 0
   deny "$rel is not one of the files claimed here ($(paste -sd, <<< "$files" | sed 's/,/, /g')). Ask the main session for any other file."
