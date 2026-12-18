@@ -5,6 +5,9 @@
 #                             Java type's traces; the first one downloads Gradle and the libraries)
 #   ./test-kit.sh --no-gradle the same without that Gradle run (a few seconds)
 #   ./test-kit.sh --full      also make a project of each type and run its full Docker test run
+#   ./test-kit.sh --live      also run one real Claude Code session (Haiku, 10 to 15 cents) in a
+#                             scratch project, to check what only the real thing can show:
+#                             where a subagent's worktree starts and what the hooks are sent
 # Exit code 0 = all passed.
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
@@ -18,8 +21,22 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL [$SCENARIO] $*"; }
 check() { local what=$1; shift; if "$@" >/dev/null 2>&1; then ok; else bad "$what"; fi; }
 has() { grep -qF -- "$2" "$1"; }
 init() { "$KIT/init.sh" "$@" </dev/null; }
-FULL= GRADLE=1
-for a in "$@"; do case $a in --full) FULL=1 ;; --no-gradle) GRADLE= ;; esac; done
+FULL= GRADLE=1 LIVE=
+for a in "$@"; do case $a in --full) FULL=1 ;; --no-gradle) GRADLE= ;; --live) LIVE=1 ;; esac; done
+# The real Claude Code, for --live only: found now, before the stand-in goes first on PATH.
+REAL_CLAUDE=$(command -v claude || true)
+# without <tool>: a PATH on which the tool is missing and everything else is still found
+without() {
+  local tool=$1 d m out= IFS=:
+  for d in $PATH; do
+    if [ -x "$d/$tool" ]; then
+      m=$TMP/without-$tool/$(printf '%s' "$d" | tr / _); mkdir -p "$m"
+      ln -sf "$d"/* "$m"/ 2>/dev/null; rm -f "${m:?}/${tool:?}"; d=$m
+    fi
+    out=${out:+$out:}$d
+  done
+  printf '%s' "$out"
+}
 
 # ---------- Picking the type ----------
 scenario "The owner names the project type"
@@ -83,9 +100,9 @@ done
 check "exactly seven agents" test "$(ls "$A" | wc -l)" -eq 7
 check "implementer isolation: worktree" test "$(field "$A/implementer.md" isolation)" = worktree
 check "reviewer cannot write" bash -c "! grep -qE '\b(Write|Edit)\b' <<< '$(field "$A/reviewer.md" tools)'"
-check "reviewer has no free Bash" bash -c "! grep -qE 'Bash(,|$)' <<< '$(field "$A/reviewer.md" tools)'"
+check "reviewer's commands are held by the hook" has "$A/reviewer.md" ".claude/hooks/agent-bash.sh"
 check "planner writes only docs/plans" grep -q 'nothing outside docs/plans/' "$A/planner.md"
-check "planner has no free Bash" bash -c "! grep -qE 'Bash(,|$)' <<< '$(field "$A/planner.md" tools)'"
+check "planner's commands are held by the hook" has "$A/planner.md" ".claude/hooks/agent-bash.sh"
 check "agents named after the project" has "$A/implementer.md" "Corner Shop"
 
 scenario "The planner writes the contract before anyone codes"
@@ -463,7 +480,7 @@ check "the full run is the project's Gradle run by default" bash -c "cd '$D' && 
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -862,6 +879,261 @@ K=$KIT/.claude/skills/add-project-type/SKILL.md
 check "skill named" test "$(field "$K" name)" = add-project-type
 for w in TYPE NEXT CLAUDE.md designer.md settings.json orchestra.env test-kit.sh README.md docs/design.md; do check "skill lists $w" has "$K" "$w"; done
 check "init copies neither" bash -c "test ! -e '$TMP/guard-js/.claude/skills/add-project-type' && ! grep -q 'Claude Starter Kit: working rules' '$TMP/guard-js/CLAUDE.md'"
+
+# ---------- Subagents on the task branch, readers that only read, workers that can undo
+# ---------- (tests/stories/agents-in-bounds.feature) ----------
+# bash_hook <dir> <agent or ""> <command>: "allow", or "deny: <reason>", from agent-bash.sh
+bash_hook() {
+  local out
+  out=$(run_hook agent-bash.sh "$1" "$(jq -nc --arg c "$1" --arg a "$2" --arg k "$3" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$c,tool_input:{command:$k}} + (if $a == "" then {} else {agent_type:$a} end)')")
+  if [ -z "$out" ]; then echo allow; else jq -r '.hookSpecificOutput.permissionDecision + ": " + .hookSpecificOutput.permissionDecisionReason' <<< "$out"; fi
+}
+for PTYPE in js java; do
+D=$(PTYPE=$PTYPE newproj bounds-$PTYPE <<< "$plan_score")
+S=$D/.claude/settings.json A=$D/.claude/agents
+
+scenario "A subagent's worktree starts from the task branch ($PTYPE)"
+check "settings: worktree.baseRef is head" jq -e '.worktree.baseRef == "head"' "$S"
+check "the orchestra says so" has "$D/.claude/orchestra.md" 'worktree.baseRef: "head"'
+
+scenario "A reading agent may run the git commands of its job ($PTYPE)"
+while IFS='|' read -r agent cmd; do
+  check "$agent: $cmd" test "$(bash_hook "$D" "$agent" "$cmd")" = allow
+done <<'ROWS'
+reviewer|git diff main...HEAD
+reviewer|git show HEAD --stat
+reviewer|git log --oneline -5
+reviewer|git status --short
+reviewer|git diff main...HEAD --stat -- js/
+reviewer|git log -n 20 --grep="Swarm merge"
+reviewer|git log --grep='a; b | c > d'
+planner|git log --oneline -5
+planner|git diff main...HEAD --stat
+planner|git status
+story-writer|git status
+story-writer|git log -3
+story-writer|git add tests/stories/score.feature
+story-writer|git commit -m "Story: Keep the score (awaiting approval)"
+story-writer|git commit -m "Story: Read & write; it's here (awaiting approval)"
+ROWS
+
+scenario "Anything else is refused before it runs ($PTYPE)"
+while IFS='|' read -r agent cmd; do
+  out=$(bash_hook "$D" "$agent" "$cmd")
+  check "$agent refused: $cmd ($out)" grep -q '^deny: ' <<< "$out"
+  check "$agent: names its commands" grep -qF "The $agent runs only git " <<< "$out"
+  check "$agent: tell the main session" grep -qF "Tell the main session what else you need." <<< "$out"
+done <<'ROWS'
+reviewer|node -e "require('fs').writeFileSync('x','y')"
+reviewer|git commit -am fix
+reviewer|git merge feature
+reviewer|git diff main...HEAD > review.txt
+reviewer|git diff --output=review.txt
+reviewer|git diff "--output=review.txt"
+reviewer|git status && rm -rf build
+reviewer|git log ; rm -rf build
+reviewer|git log "a'b" ; rm x ; "c'd"
+reviewer|git log | xargs rm
+reviewer|git log $(cat secret.txt)
+reviewer|git log --grep="a `id` b"
+reviewer|git log "unclosed
+reviewer|git -C ../other log
+reviewer|./docker-test.sh
+reviewer|git
+planner|git show HEAD
+planner|git commit -m plan
+planner|./gradlew test
+story-writer|git push
+story-writer|git merge main
+story-writer|node docs/make-design-doc.js
+story-writer|git add -A && git commit -m story
+ROWS
+check "the reviewer's list" grep -qF "The reviewer runs only git diff, git log, git show, git status:" <<< "$(bash_hook "$D" reviewer "node x")"
+check "the planner's list" grep -qF "The planner runs only git log, git diff, git status:" <<< "$(bash_hook "$D" planner "node x")"
+check "the story-writer's list" grep -qF "The story-writer runs only git status, git log, git add, git commit:" <<< "$(bash_hook "$D" story-writer "node x")"
+
+scenario "One git command at a time, shortened by git itself ($PTYPE)"
+out=$(bash_hook "$D" reviewer "git diff main...HEAD | head -n 200")
+check "a pipe is refused ($out)" grep -q '^deny: ' <<< "$out"
+check "says one command, no operators" grep -qF 'one git command per call, with no pipe, redirect, &&, ;, $(...) or backtick.' <<< "$out"
+for w in '-n <count>' '--stat' '--name-only' '-- <path>' '--grep' '-G'; do check "names git's $w" grep -qF -- "$w" <<< "$out"; done
+for a in reviewer planner story-writer; do
+  check "$a's file: one per call" has "$A/$a.md" "one per call"
+  check "$a's file: no pipe" grep -q 'any pipe, redirect' "$A/$a.md"
+done
+check "reviewer's file: git's own options" has "$A/reviewer.md" '`--stat`, `--name-only`, `-n <count>`, `-- <path>`'
+
+scenario "The other agents and the main session are not held back ($PTYPE)"
+for a in implementer designer test-runner doc-writer helper ""; do
+  check "${a:-the main session}: unchecked" test "$(bash_hook "$D" "$a" "./docker-test.sh --quick | tail -n 3 > out.txt")" = allow
+done
+
+scenario "The story-writer's commit is still checked by the commit guard ($PTYPE)"
+echo note >> "$D/CLAUDE.md"
+check "this hook allows the commit" test "$(bash_hook "$D" story-writer "git commit -m story")" = allow
+check "the commit guard refuses it" grep -qF "story-writer commits only files under tests/stories/" <<< "$(commit_hook "$D" story-writer "git commit -m story")"
+git -C "$D" checkout -q -- CLAUDE.md
+
+scenario "The agents' files say the same as the hook ($PTYPE)"
+for a in reviewer planner story-writer; do
+  check "$a: plain Bash in tools" grep -qE '(^|, )Bash$' <<< "$(field "$A/$a.md" tools)"
+  check "$a: no scoped Bash left" bash -c "! grep -q 'Bash(' '$A/$a.md'"
+  check "$a: names the hook" has "$A/$a.md" ".claude/hooks/agent-bash.sh"
+done
+check "reviewer: its four commands" has "$A/reviewer.md" '`git diff`, `git log`, `git show` and `git status`'
+check "planner: its three commands" has "$A/planner.md" '`git log`, `git diff` and `git status`'
+check "story-writer: its four commands" grep -q '`git status`, `git log`, `git add` and `git commit`' <<< "$(tr '\n' ' ' < "$A/story-writer.md")"
+check "reviewer still cannot write" bash -c "! grep -qE '\b(Write|Edit)\b' <<< '$(field "$A/reviewer.md" tools)'"
+check "the orchestra names the hook" has "$D/.claude/orchestra.md" ".claude/hooks/agent-bash.sh"
+check "settings run it before every Bash command" jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command | test("agent-bash.sh")] | any' "$S"
+check "the hook is executable" test -x "$D/.claude/hooks/agent-bash.sh"
+
+scenario "A missing jq does not lock the agents out ($PTYPE)"
+NOJQ=$(without jq)
+check "this PATH has no jq" bash -c "! PATH='$NOJQ' command -v jq"
+out=$(cd "$D" && printf '%s' '{"agent_type":"reviewer","tool_input":{"command":"git diff"}}' | PATH=$NOJQ .claude/hooks/agent-bash.sh; echo "rc=$?")
+check "allowed, quietly ($out)" test "$out" = "rc=0"
+
+scenario "A session on a machine without jq is told its guards are off ($PTYPE)"
+out=$(cd "$D" && PATH=$NOJQ .claude/hooks/status.sh < /dev/null)
+check "says jq is missing ($out)" grep -q '^jq is missing' <<< "$out"
+for w in "file ownership" "the commit guard" "the commit-before-stopping rule" "the reading agents' limits" "are not being checked" "sudo apt install jq" "Tell the owner before you hand work to subagents."; do
+  check "says: $w" grep -qF "$w" <<< "$out"
+done
+check "still says where it stands" grep -q '^Branch feature in the main checkout' <<< "$out"
+check "with jq: no such line" bash -c "! (cd '$D' && .claude/hooks/status.sh < /dev/null) | grep -q 'jq is missing'"
+
+scenario "A swarm worker may run the commands that undo a stray change ($PTYPE)"
+echo stray > "$FAKE/work-board"
+(cd "$D" && ./swarm.sh docs/plans/feature.json board >/dev/null 2>&1)
+call=$(grep -m1 ' board ' "$FAKE/log")
+allowed=${call#*--allowedTools }; allowed=${allowed%% --disallowedTools*}
+for r in 'Bash(git restore:*)' 'Bash(git rm:*)' 'Bash(rm:*)' 'Bash(git merge:*)' 'Bash(git add:*)' 'Bash(git commit:*)'; do
+  check "worker allowed $r" grep -qF "$r" <<< "$allowed"
+done
+for r in 'Bash(git push:*)' 'Bash(git reset:*)' 'Bash(git checkout:*)' 'Bash(git switch:*)' 'Bash(git worktree:*)'; do
+  check "worker still denied $r" grep -qF "$r" <<< "${call#*--disallowedTools }"
+done
+check "none of the new ones is also denied" bash -c "! grep -qE 'Bash\((git restore|git rm|rm|git merge):' <<< \"\$1\"" _ "${call#*--disallowedTools }"
+
+scenario "A branch that strays is told how to come back, in commands the worker has ($PTYPE)"
+(cd "$D" && ./review-swarm.sh docs/plans/feature.json board >/dev/null 2>&1)
+R=$D/tests/out/swarm/board.review
+check "rejected for the stray file" grep -qF "Changed files the task does not own: stray.txt" "$R"
+check "says git restore from the task branch" grep -qF "git restore --source=feature -- <file>" "$R"
+check "says git rm for a file the branch added" grep -qF "git rm <file> for a file this branch added; then commit" "$R"
+check "no git checkout" bash -c "! grep -q 'git checkout' '$R'"
+
+scenario "A commit refused for a stray file says how to undo it ($PTYPE)"
+W=$D-wt; git -C "$D" worktree add -q "$W" -b bwt-$PTYPE feature
+(cd "$W" && .claude/own-task.sh docs/plans/feature.json board >/dev/null)
+echo stray >> "$W/CLAUDE.md"
+out=$(commit_hook "$W" "" "git commit -am work")
+check "refused ($out)" grep -q '^deny: ' <<< "$out"
+check "says git restore, or rm" grep -qF "git restore <file>, or rm a new one" <<< "$out"
+check "no git checkout" bash -c "! grep -q 'git checkout' <<< \"\$1\"" _ "$out"
+git -C "$W" checkout -q -- CLAUDE.md
+
+scenario "A worker can merge the task branch after a conflict ($PTYPE)"
+check "the conflict message asks for git merge" grep -qF 'Merge $BASE into your branch (git merge $BASE)' "$D/review-swarm.sh"
+check "and the worker has it" grep -qF 'Bash(git merge:*)' <<< "$allowed"
+
+scenario "Undoing is still held to the task's files ($PTYPE)"
+mv "$W/CLAUDE.md" "$TMP/gone-$PTYPE" # the worker deleted it
+out=$(commit_hook "$W" "" "git commit -am work")
+check "a deleted file outside the task is refused ($out)" grep -q '^deny: ' <<< "$out"
+check "names the deleted file" grep -qF "CLAUDE.md is not one of task board's files" <<< "$out"
+git -C "$D" worktree remove --force "$W"
+done
+
+scenario "A new project type keeps that setting"
+K=$KIT/.claude/skills/add-project-type/SKILL.md
+check "skill: the worktree setting" has "$K" '"worktree": {"baseRef": "head"}'
+check "skill: the agents' hook" has "$K" 'agent-bash.sh'
+
+scenario "The kit says what is missing when it makes a project"
+out=$(PATH=$(without jq) init --type js "$TMP/nojq-shop" Shop 2>&1); rc=$?
+check "the project is made ($rc)" test $rc -eq 0 -a -f "$TMP/nojq-shop/index.html"
+check "says jq is missing" grep -q '^Note: jq is not installed' <<< "$out"
+check "what stops working" grep -qF "file ownership, the commit guard and the agents' limits are not checked" <<< "$out"
+check "how to install it" grep -qF "sudo apt install jq" <<< "$out"
+out=$(PATH=$(without docker) init --type js "$TMP/nodocker-shop" Shop 2>&1)
+check "says docker is missing" grep -q '^Note: docker is not installed' <<< "$out"
+check "points at the host fallback" grep -qF "CLAUDE.md section 2 gives the run on the host instead" <<< "$out"
+if command -v docker >/dev/null; then
+  check "but not jq" bash -c "! grep -q 'jq is not installed' <<< \"\$1\"" _ "$out"
+  check "with both: nothing more than before" bash -c "! '$KIT/init.sh' --type js '$TMP/both-shop' Shop </dev/null 2>&1 | grep -q '^Note:'"
+fi
+
+scenario "The live check is run only on request"
+check "documented in the script's head" grep -q '^#   ./test-kit.sh --live ' "$KIT/test-kit.sh"
+check "kit CLAUDE.md names it" has "$KIT/CLAUDE.md" '`--live`'
+if [ -z "$LIVE" ]; then
+  check "no real session without --live" test ! -e "$TMP/live"
+elif [ -z "$REAL_CLAUDE" ]; then
+  echo "skip: --live needs Claude Code (claude) on this machine; none found"
+else
+  # One real session. The project has a remote whose main lacks the plan, the case that went
+  # wrong; a probe hook records what Claude Code sends each hook and what a subagent's
+  # worktree holds at that moment; Haiku starts an implementer and a reviewer.
+  L=$TMP/live; mkdir -p "$L"; P=$L/proj
+  init --type js "$P" "Live" >/dev/null 2>&1
+  cat > "$P/.claude/hooks/probe.sh" <<'EOF'
+#!/usr/bin/env bash
+in=$(cat)
+cwd=$(jq -r '.cwd // empty' <<< "$in")
+jq -c --arg plan "$([ -f "$cwd/docs/plans/feature.json" ] && echo yes || echo no)" \
+  --arg head "$(git -C "$cwd" log -1 --format=%s 2>/dev/null)" \
+  '{e: .hook_event_name, agent_type, cwd, cmd: .tool_input.command, plan: $plan, head: $head}' <<< "$in" >> "$PROBE_DIR/probe.log"
+exit 0
+EOF
+  chmod +x "$P/.claude/hooks/probe.sh"
+  probe='{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/probe.sh"}]}'
+  jq --argjson p "$probe" '.hooks.PreToolUse += [$p] | .hooks.PostToolUse = ((.hooks.PostToolUse // []) + [$p]) | .hooks.SubagentStop += [$p]' \
+    "$P/.claude/settings.json" > "$L/s.json" && cp "$L/s.json" "$P/.claude/settings.json"
+  (cd "$P" && git add -A && git commit -qm start && git init -q --bare "$L/remote.git" && git remote add origin "$L/remote.git" \
+    && git push -q -u origin main && git remote set-head origin main && git switch -qc feature) >/dev/null 2>&1
+  mkdir -p "$P/docs/plans"; echo "# Spec" > "$P/docs/plans/feature.md"
+  echo '{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"tasks":[{"id":"a","title":"A","owns":["a.txt"],"prompt":"Write a.txt"}]}' > "$P/docs/plans/feature.json"
+  (cd "$P" && git add -A && git commit -qm "The plan, never pushed") >/dev/null
+  echo "live: one real Claude Code session on Haiku (a minute or two)..."
+  # The scratch folder was never trusted, so the project's own allow rules don't apply to a
+  # headless run: the few commands the two subagents need are allowed here instead.
+  (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim.' \
+    --model haiku --max-turns 12 --output-format json \
+    --allowedTools "Agent,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/result.json" 2> "$L/err.txt")
+  G=$L/probe.log; touch "$G"
+  sent() { jq -c "select($1)" "$G" 2>/dev/null; }
+  # live <what> <test...>: a check that, when it fails, prints what Claude Code really sent
+  live() {
+    local what=$1; shift
+    if "$@" >/dev/null 2>&1; then ok; return; fi
+    bad "$what"
+    echo "  what Claude Code sent the hooks:"; sed 's/^/    /' "$G"
+    echo "  the session said: $(jq -r '.result // empty' "$L/result.json" 2>/dev/null | head -c 600)$(head -c 300 "$L/err.txt")"
+  }
+  live "the session ran" jq -e '.subtype == "success"' "$L/result.json"
+
+  scenario "Live, a subagent's worktree has the unpushed plan"
+  live "the implementer tried to claim its task" test -n "$(sent '.e == "PreToolUse" and .agent_type == "implementer" and (.cmd // "" | test("own-task.sh"))')"
+  live "its worktree held the plan" test -n "$(sent '.e == "PreToolUse" and .agent_type == "implementer" and .plan == "yes"')"
+  live "and never lacked it" test -z "$(sent '.agent_type == "implementer" and .plan == "no"')"
+  live "the worktree started from the task branch's last commit" test -n "$(sent '.agent_type == "implementer" and .head == "The plan, never pushed"')"
+  live "the claim succeeded" test -n "$(sent '.e == "PostToolUse" and .agent_type == "implementer" and (.cmd // "" | test("own-task.sh"))')"
+
+  scenario "Live, the reviewer is refused what its job does not need"
+  live "the reviewer ran git log" test -n "$(sent '.e == "PostToolUse" and .agent_type == "reviewer" and (.cmd // "" | test("^git log"))')"
+  live "the reviewer tried node" test -n "$(sent '.e == "PreToolUse" and .agent_type == "reviewer" and (.cmd // "" | test("^node"))')"
+  live "node never ran, though the session allows it" test -z "$(sent '.e == "PostToolUse" and .agent_type == "reviewer" and (.cmd // "" | test("node"))')"
+
+  scenario "Live, the hooks are fed what the other tests assume"
+  live "PreToolUse names the agent" test -n "$(sent '.e == "PreToolUse" and .agent_type == "implementer"')"
+  live "SubagentStop names the agent" test -n "$(sent '.e == "SubagentStop" and .agent_type == "implementer"')"
+  live "the implementer's cwd is its own worktree" test -n "$(sent '.e == "PreToolUse" and .agent_type == "implementer" and (.cwd | test("/\\.claude/worktrees/"))')"
+  live "at its stop too" test -n "$(sent '.e == "SubagentStop" and .agent_type == "implementer" and (.cwd | test("/\\.claude/worktrees/"))')"
+  live "the main session has no agent_type" test -n "$(sent '.e == "PreToolUse" and .agent_type == null')"
+  echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
+fi
 
 if [ -n "$FULL" ]; then
   for t in $("$KIT/init.sh" --list-types | cut -d' ' -f1); do
