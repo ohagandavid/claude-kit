@@ -19,7 +19,7 @@ existing repo: it never overwrites a file, it lists the ones it skipped), puts t
 name in (`__PROJECT__` the name, `__project__` the slug, `__package__` and `__pkgpath__` a
 Java package made from the slug, in text and in paths), and starts a git repo if there isn't one. Without `--type` it asks in a terminal
 and makes a `js` project when nobody can answer (a script). `./test-kit.sh` tests the kit
-itself (one real Gradle run included; `--no-gradle` skips it, `--full` also makes a project of each type and runs its full Docker test run, `--live` also runs one real Claude Code session on Haiku, 10 to 15 cents, to check where a subagent's worktree starts and what the hooks are sent). Then paste `PROJECT-INSTRUCTIONS.md` into the new claude.ai project's
+itself (one real Gradle run included; `--no-gradle` skips it, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once and has each type's Playwright MCP server open a page, `--live` also runs one real Claude Code session on Haiku, 10 to 15 cents, to check where a subagent's worktree starts and what the hooks are sent). Then paste `PROJECT-INSTRUCTIONS.md` into the new claude.ai project's
 instructions. The template carries a tiny placeholder app (a counter) whose story, screens,
 unit tests and design doc all pass, so the pipeline is proven before the first real request;
 replace it story first.
@@ -81,7 +81,7 @@ Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (aft
 | `CLAUDE.md` | The working rules: request workflow, worktree per task, Docker tests and the cloud fallback, commit/merge/push rules, design doc, what an artifact leaves out |
 | `.claude/settings.json` | Lets Claude run the tests, node and everyday git without asking; asks before `git push`, `reset --hard`, `branch -D` and anything that throws away uncommitted work (`checkout -- <file>`, `checkout .`, `restore`, `clean`, `worktree remove --force`); blocks bare `git stash` and force-pushes; runs the hooks; enables the Playwright MCP server |
 | `.claude/hooks/js-syntax.sh` | After each Edit or Write of a `.js` file, `node --check`: a syntax slip comes back at once as a file and line |
-| `.mcp.json` | Playwright's MCP server (`@playwright/mcp@0.0.87`, headless, Chromium) for looking at the live page between test runs |
+| `.mcp.json` | Playwright's MCP server (`@playwright/mcp@0.0.87`, headless, Chromium) for looking at the live page between test runs; its browser is fetched once per machine with `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing` (about 170 MB), which the settings allow |
 | `.claude/orchestra.env` | The test commands and the commands a headless worker may run, for the swarm scripts |
 | `.claude/agents/designer.md` | The designer subagent, which knows the screen checks |
 | `.claude/skills/story-first/` | `/story-first`: make the branch, write the story, commit it, stop for approval |
@@ -110,13 +110,13 @@ designer are its own.
 | --- | --- |
 | `CLAUDE.md` | The working rules, with Gradle commands, the Java rules (page objects only the designer changes, `getByRole`/`getByLabel`/`getByTestId`, no `Thread.sleep` or XPath, users from `-DtestUser`), the review checklist (which the swarm's headless reviewer reads too) and what each agent does in a Java project |
 | `.claude/settings.json` | Allows `./gradlew`, `./docker-test.sh`, the swarm scripts and local git; asks before `reset --hard`, `branch -D` and anything that throws away uncommitted work; denies `git push`; runs the hooks; enables the Playwright MCP server |
-| `.claude/orchestra.env` | `./gradlew clean test` for merges, `./gradlew test` for workers, who may run only Gradle's tests and Playwright's CLI |
+| `.claude/orchestra.env` | The swarm tests in the container: `./docker-test.sh ./gradlew clean test` for merges, `./docker-test.sh` for workers, who may run nothing on the host; its comments give the host commands for a machine without Docker |
 | `.claude/agents/designer.md` | The designer, who owns `src/test/java/<pkg>/pages/` and the markup |
-| `.mcp.json` | The Playwright MCP server (`npx @playwright/mcp@0.0.87 --headless`, so it works on a machine with no screen) |
+| `.mcp.json` | The Playwright MCP server (`npx @playwright/mcp@0.0.87 --headless --browser chromium`, as in js); its browser is fetched once per machine with `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing` (about 170 MB), which the settings allow |
 | `build.gradle.kts`, `settings.gradle.kts`, `gradlew` | Java 21 toolchain (foojay downloads one if missing), JUnit 5.14, Cucumber 7.34, Playwright 1.65; `./gradlew run`, `./gradlew playwright --args="show-trace ..."` |
 | `src/main/java/<pkg>/App.java` | The placeholder app: the JDK's `com.sun.net.httpserver` serving `src/main/resources/public/` (a counter page) on 8080, or a free port for the tests |
 | `src/test/java/<pkg>/` | `RunStoriesTest` (plays `tests/stories/*.feature`), `steps/` (hooks: the app on a free port, one Chromium, a traced context per scenario), `pages/CounterPage`, `support/BasePlaywrightTest` (JUnit 5 `TestWatcher`, same traces) with `HomePageTest`, and `AppTest` |
-| `docker-test.sh` | `./gradlew test` in `mcr.microsoft.com/playwright/java:v<version>-noble`, the version read from `build.gradle.kts`; a Gradle cache for the container runs in `~/.cache/<slug>-gradle` |
+| `docker-test.sh` | `./gradlew test` in `mcr.microsoft.com/playwright/java:v<version>-noble`, the version read from `build.gradle.kts`; a Gradle cache for the container runs in `~/.cache/<slug>-gradle`, shared by every worktree, on the host's network so that runs in several worktrees can pass the cache's locks to each other |
 | `docs/design.md` → `docs/make-design-doc.js` | The js type's design-doc generator, counting JUnit tests from `build/test-results/` (Node on the host) |
 
 A failed story or test keeps its Playwright trace in `build/traces/<name>.zip` (Gradle
