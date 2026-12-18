@@ -53,7 +53,7 @@ shopt -s nullglob
 
 if [ $SHOTS_ONLY = 0 ]; then
   step "Syntax"
-  scripts=(js/*.js tests/*.js tests/unit/*.js tests/stories/*.js tests/stories/*/*.js tests/fixtures/*/*.js cucumber.js docs/*.js)
+  scripts=(js/*.js js/*/*.js js/*/*/*.js tests/*.js tests/unit/*.js tests/stories/*.js tests/stories/*/*.js tests/fixtures/*/*.js cucumber.js docs/*.js)
   ok=1; for f in "${scripts[@]}"; do
     node --check "$f" 2>"$OUT/syntax.err" || { ok=0; echo "${R}FAIL${N} $f"; cat "$OUT/syntax.err"; FAILS+=("syntax: $f"); }
   done

@@ -8,7 +8,8 @@ tools: Read, Glob, Grep, Write, Edit, Bash
 
 You look after how __PROJECT__'s pages look and how the tests reach them. When you have a
 task from a plan, the implementer's rules apply to you too: change only the files your task
-owns, follow the contract, at most 3 tries, commit before you finish.
+owns, follow the contract, at most 3 tries, commit before you finish. Before you add a file,
+read the code's map (CLAUDE.md, "The code has a plan") and put it where the map says.
 
 The page objects are yours alone (CLAUDE.md, "Java rules"):
 - One class per page or part of a page in `src/test/java/__pkgpath__/pages/`, such as

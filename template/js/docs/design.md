@@ -35,6 +35,10 @@ The placeholder app counts clicks: {{counterExample}}
 
 ![After five clicks, on a phone-sized window.](tests/out/counted.png){6}
 
+### How the code is laid out
+
+The code has a plan, written down in `js/README.md`: a folder for each part of the app, loaded in the order of its table, each using only the folders its row names. The rules (`js/app`) know nothing of the page and run without one; `js/gui` shows what they answer and holds no rules; `js/main.js` joins the two. No script is longer than 300 lines. The story "A place for everything" reads the table and fails any test run that breaks it.
+
 ## 4. Testing
 
 Every request starts as a Gherkin story in `tests/stories/`, approved before any code is written, and the full run passes before anything is merged. {{stories}} stories play the real app in jsdom; {{screens}} screens are photographed in a headless browser, checked for errors, blank pictures and slips such as "NaN" on screen, and compared with approved baselines so only changed screens need a look. In every story the canvas also notes drawing slips such as a NaN coordinate or "undefined" text.

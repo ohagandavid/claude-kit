@@ -145,6 +145,32 @@ One thing to know about that command: Playwright tidies its browser folder when 
 
 `./test-kit.sh --full` now proves both: it starts two Java worktrees' Docker runs together from an empty Gradle cache and expects both to pass with no lock timeout, and for each type it starts the MCP server exactly as `.mcp.json` says, speaks the protocol to it, and expects the page it asked for back (fetching the browser first if the server says it is missing). The plain run starts no server and downloads nothing.
 
+## The code has a plan
+
+Lightlag's `CLAUDE.md` gained one section after the kit was split from it: "The code has a plan: read it before adding to it". It points at a map of the code and at a story that fails any run that breaks the plan. The kit now gives every new project the same three things.
+
+**The section.** Each type's `CLAUDE.md` has it before the request workflow (unnumbered, so the numbered sections other files refer to keep their numbers). It names the map and the check, and gives the rules in a sentence.
+
+**The map.** In a js project it is `js/README.md`; in a java project `src/main/java/<package>/README.md`. Its table has a row for each folder or package, in loading order: what it holds, what it may build on, and (js) whether it touches the page. The table is the source of the plan. The checks read it, and name no folder themselves, so an app grows by adding a row, never by editing a test.
+
+Table: What holds the plan
+| Type | Check | Fails the run when |
+| --- | --- | --- |
+| js | The story `a-place-for-everything.feature`, through `tests/layout.js` | a script is in no folder of the map; `index.html` does not load a script, or loads the folders out of the map's order; a script uses a name declared in a folder its row does not let it build on; a folder not marked as touching the page uses the page, the canvas, storage or a timer; a script is longer than 300 lines |
+| java | The JUnit test `LayoutTest` | a package under `src/main/java` has no row; a class imports from a package its row does not let it build on; a source file under `src/main` or `src/test` is longer than 300 lines |
+
+`tests/layout.js` is Lightlag's reader with the map made its source: it parses each script with acorn, without running it, and notes the names the script declares for the rest of the app and the names it uses without declaring. A name nobody declares, outside the words of the language, is the browser's, which is how it knows a script touches the page. `node tests/layout.js` prints every breach in words, and the story's steps fail with the same words. acorn and acorn-walk are pinned in `package.json` and the lockfile at the versions Lightlag uses, so the test image has them.
+
+**The placeholder app.** So that the plan is proven before the first real request, the js placeholder is laid out to it: `js/app/counter.js` holds the rules (what is counted, how the count reads, where the beads are) and never names the page; `js/gui/page.js` shows what the rules answer; `js/main.js`, loaded last, joins them. The app behaves as before: its counter story, unit tests and screens pass unchanged. `harness.bare(['app'])` loads a folder into a bare JavaScript context with no page, and a unit test and a scenario play the counter there. The Java placeholder is one package, so its map has one row; `LayoutTest` guards its growth.
+
+**The agents.** The planner reads the map before it plans, gives each new file to the folder the map names, and puts a new folder's row in the contract. The reviewer rejects a file put where the map does not say and a map change the plan did not ask for. The implementer and the designer read the map before adding a file.
+
+Two things were found on the way. A Java run narrowed to one class (`./gradlew test --tests '<Class>'`, which `CLAUDE.md` recommends) failed with "Suite did not discover any tests", because the story suite found none under the filter; the suite now allows that (`@Suite(failIfNoTests = false)`). And `run-tests.sh` checked the syntax of `js/*.js` only, so it now reaches two folders deeper.
+
+What stayed in Lightlag: its catalogue of ships, items, celestial objects and crew, its notice board, the `--soak` run and the fixed path of its checkout.
+
+The kit's tests check the texts and files in every run, break a Java project's plan twice in their one real Gradle run, and under `--full` break a js project's plan five ways in its test container, expecting each failure in words.
+
 ## Where this came from
 
 The roles, contracts first, a worktree per worker, file ownership checked before any model is asked, a reviewer giving a JSON verdict, merging one at a time with the full tests, and the retry caps follow the owner's Google AI Mode research on swarming a coding project with several models. The kit differs in three ways: every model is Claude (the reviewer differs from the coder by model, not by vendor), it uses Claude Code's own headless mode and subagents rather than CrewAI or LangGraph, and a failed merge is never undone by rewriting history.

@@ -483,7 +483,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -514,10 +514,13 @@ Feature: Broken on purpose
     Then the page says "Counted 99 times."
 EOF
   mkdir -p "$T/build/traces"; echo stale > "$T/build/traces/one-click-is-counted-in-the-singular.zip"
+  # ... and the plan broken twice, for "Breaking the plan fails a Java run, in words" below
+  mkdir -p "$T/src/main/java/traced/app/extra"; printf 'package traced.app.extra;\npublic class Thing {}\n' > "$T/src/main/java/traced/app/extra/Thing.java"
+  { echo 'package traced.app;'; echo 'class TooLong {'; for i in $(seq 1 298); do echo "  // line $i"; done; echo '}'; } > "$T/src/main/java/traced/app/TooLong.java"
   (cd "$T" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test --console=plain > "$TMP/traced.log" 2>&1); rc=$?
   check "the run fails" test $rc -ne 0
   check "the failing scenario is named" grep -q 'A count that never comes FAILED' "$TMP/traced.log"
-  check "the passing ones ran" test "$(grep -ho '<testcase ' "$T"/build/test-results/test/*.xml | wc -l)" -eq 8
+  check "the passing ones ran" test "$(grep -ho '<testcase ' "$T"/build/test-results/test/*.xml | wc -l)" -eq 11
   check "its trace is saved" unzip -l "$T/build/traces/a-count-that-never-comes.zip"
   check "the run says where" grep -qx 'trace: build/traces/a-count-that-never-comes.zip' "$TMP/traced.log"
   check "passing scenarios leave no trace" test "$(ls "$T/build/traces")" = a-count-that-never-comes.zip
@@ -1138,6 +1141,101 @@ EOF
   echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
 fi
 
+# ---------- The code has a plan (tests/stories/code-plan.feature) ----------
+PJ=$TMP/plan-js; init --type js "$PJ" "Plan Shop" >/dev/null 2>&1
+PV=$TMP/plan-java; init --type java "$PV" "Plan Shop" >/dev/null 2>&1
+for row in "js|$PJ|js/README.md|tests/stories/a-place-for-everything.feature|add a script" "java|$PV|src/main/java/plan/shop/README.md|LayoutTest|add a class"; do
+  IFS='|' read -r t d map chk add <<< "$row"
+  scenario "CLAUDE.md starts with the plan ($t)"
+  C=$d/CLAUDE.md
+  check "the section" grep -qx '## The code has a plan: read it before adding to it' "$C"
+  check "before the request workflow" test "$(grep -n '^## The code has a plan' "$C" | cut -d: -f1)" -lt "$(grep -n '^## 0. The request workflow' "$C" | cut -d: -f1)"
+  check "names the map" has "$C" "[\`$map\`]($map) is the map of"
+  check "the map is there" test -f "$d/$map"
+  check "read it before adding" grep -q "Read it before you $add" <<< "$(tr '\n' ' ' < "$C" | tr -s ' ')"
+  check "put the code where it says" grep -q "put the code where it says" "$C"
+  check "the rules: one direction" grep -q "may use" "$C"
+  check "the rules: the page" has "$C" "only the part that"
+  check "the rules: 300 lines" grep -q "is longer than 300 lines" "$C"
+  check "names the check" has "$C" "$chk"
+  check "that fails any run" grep -q "fails any run that breaks the plan" "$C"
+  check "the old sections keep their numbers" grep -qx '## 2. .*' "$C"
+done
+
+scenario "The placeholder app is laid out to the plan"
+for f in js/app/counter.js js/gui/page.js js/main.js; do check "$f" test -f "$PJ/$f"; done
+check "nothing else under js/" test "$(cd "$PJ" && find js -name '*.js' | sort | tr '\n' ' ')" = "js/app/counter.js js/gui/page.js js/main.js "
+check "index.html loads app, gui, then main" test "$(grep -o 'src="js/[^"]*"' "$PJ/index.html" | tr '\n' ' ')" = 'src="js/app/counter.js" src="js/gui/page.js" src="js/main.js" '
+check "the rules know no page" bash -c "! grep -qE 'document|window|requestAnimationFrame' '$PJ/js/app/counter.js'"
+check "the counter story still reads as it did" has "$PJ/tests/stories/counter.feature" 'Then the page says "Counted 3 times."'
+check "run-tests.sh checks the syntax of nested scripts" grep -qF 'js/*/*.js' "$PJ/run-tests.sh"
+
+scenario "The map says where things go"
+M=$PJ/js/README.md
+check "a row for js/app" grep -qE '^\| `js/app` +\| .{15,}\| nothing +\| no +\|' "$M"
+check "a row for js/gui, building on app" grep -qE '^\| `js/gui` +\| .{15,}\| app +\| yes +\|' "$M"
+check "named after the project" has "$M" "Plan Shop's code, and where things go"
+for w in '**One direction.**' 'touch the browser' '**The GUI holds no rules.**' '**No script is longer than 300 lines.**' '**A new script**' 'add its row (in'; do
+  check "map: $w" has "$M" "$w"
+done
+
+scenario "The story holds the plan on every run"
+F=$PJ/tests/stories/a-place-for-everything.feature
+for w in 'every script under js/ is in a folder of the map or is js/main.js' 'index.html loads every one of them, each folder after the folders it may build on' 'no script uses a name declared in a folder it may not build on' 'touch the page, the canvas, storage or timers' 'no script is longer than 300 lines'; do
+  check "story: $w" has "$F" "$w"
+done
+check "the story names no folder of the app" bash -c "! grep -qE 'js/(app|gui)' '$F'"
+check "its steps are there" test -f "$PJ/tests/stories/steps/layout.js"
+check "the steps name no folder either" bash -c "! grep -qE 'js/(app|gui)' '$PJ/tests/stories/steps/layout.js'"
+
+scenario "A part runs on its own"
+check "harness.bare()" grep -q '^function bare(folders' "$PJ/tests/harness.js"
+check "exported" grep -q 'module.exports = { load, bare,' "$PJ/tests/harness.js"
+check "a unit test loads js/app alone" has "$PJ/tests/unit/app.test.js" "bare(['app'])"
+check "the story plays it" has "$F" "with no page at all"
+check "the map says how" has "$M" "const g = bare(['app']);"
+
+scenario "The check comes with the project"
+check "tests/layout.js reads with acorn" grep -q "require('acorn')" "$PJ/tests/layout.js"
+check "it reads the map's table" grep -q "function map()" "$PJ/tests/layout.js"
+check "acorn pinned" jq -e '.devDependencies.acorn == "8.19.2" and .devDependencies["acorn-walk"] == "8.3.5"' "$PJ/package.json"
+check "and in the lockfile" jq -e '.packages["node_modules/acorn"].version == "8.19.2" and .packages["node_modules/acorn-walk"].version == "8.3.5"' "$PJ/package-lock.json"
+check "the lockfile's own list agrees" jq -e '.packages[""].devDependencies.acorn == "8.19.2"' "$PJ/package-lock.json"
+check "tests/README.md names it" has "$PJ/tests/README.md" 'tests/layout.js'
+check "the artifact leaves the map out" has "$PJ/CLAUDE.md" '`js/README.md`, and `CLAUDE.md`'
+
+scenario "A Java project has a map and a test that holds it"
+M=$PV/src/main/java/plan/shop/README.md L=$PV/src/test/java/plan/shop/LayoutTest.java
+check "a row for the base package" grep -qE '^\| `plan\.shop` +\| .{15,}\| nothing +\|' "$M"
+check "LayoutTest in the project's package" grep -qx 'package plan.shop;' "$L"
+check "it reads the map" has "$L" 'MAIN.resolve("plan/shop/README.md")'
+for w in everyPackageIsInTheMap noClassImportsFromAPackageItMayNotBuildOn noSourceFileIsLongerThanTheLimit; do check "LayoutTest: $w" has "$L" "void $w()"; done
+check "the limit is 300" has "$L" "MAX_LINES = 300"
+check "one class can run alone" grep -qx '@Suite(failIfNoTests = false)' "$PV/src/test/java/plan/shop/RunStoriesTest.java"
+check "no placeholder left" bash -c "! grep -q '__' '$M' '$L'"
+
+scenario "Breaking the plan fails a Java run, in words"
+if [ -f "$TMP/traced.log" ]; then
+  check "a package with no row" grep -qF 'the package traced.app.extra is not in the map (src/main/java/traced/app/README.md)' "$TMP/traced.log"
+  check "a source file of 301 lines" grep -qF 'TooLong.java: it is 301 lines long; the limit is 300' "$TMP/traced.log"
+  check "the import check still passed" bash -c "! grep -q 'noClassImportsFromAPackageItMayNotBuildOn() FAILED' '$TMP/traced.log'"
+else
+  echo "skip: no real Gradle run (--no-gradle, or no Java 21)"
+fi
+
+scenario "The planner and the reviewer work from the map"
+A=$PJ/.claude/agents
+check "planner reads the map" has "$A/planner.md" "the code's map it names"
+check "planner: a new folder's row goes in the contract" grep -q "goes in the contract" "$A/planner.md"
+check "reviewer: place" has "$A/reviewer.md" "**Place**: a new file put where the code's map"
+check "reviewer: an unasked map change" grep -q "a change to the map that the plan did not ask for" "$A/reviewer.md"
+check "implementer reads it before adding a file" has "$A/implementer.md" "Before you add a file, read the code's map"
+for d in "$PJ" "$PV"; do check "designer too ($(basename "$d"))" grep -q "read the code's map" "$d/.claude/agents/designer.md"; done
+
+scenario "The design document says what the plan is"
+check "js: a section pointing at the map" bash -c "grep -A2 '^### How the code is laid out' '$PJ/docs/design.md' | grep -qF 'js/README.md'"
+check "java: a section pointing at the map" bash -c "grep -A2 '^### How the code is laid out' '$PV/docs/design.md' | grep -qF 'src/main/java/plan/shop/README.md'"
+
 # ---------- Java's swarm in Docker, an MCP server that opens a page (tests/stories/java-fixes.feature) ----------
 JF=$TMP/jf-java; init --type java "$JF" "Jf Shop" >/dev/null 2>&1
 JFS=$TMP/jf-js; init --type js "$JFS" "Jf Shop" >/dev/null 2>&1
@@ -1252,6 +1350,32 @@ if [ -n "$FULL" ]; then
     if (cd "$d" && BASELINES=$TMP/baselines-$t env -u TEST_CMD -u QUICK_TEST_CMD ./docker-test.sh > "$TMP/full-$t.log" 2>&1); then ok; tail -n 8 "$TMP/full-$t.log"
     else bad "./docker-test.sh failed:"; tail -n 30 "$TMP/full-$t.log"; fi
   done
+fi
+
+scenario "Breaking the plan fails the run, in words"
+if [ -z "$FULL" ]; then
+  echo "skip: breaking a js project's plan needs its test image (--full)"
+else
+  PJ=$TMP/full-js # made, committed and tested just above, so its image is built
+  # plan <what>: the layout check's words for the project as it stands now, then undo the break
+  plan() { (cd "$PJ" && BASELINES=$TMP/baselines-js ./docker-test.sh node tests/layout.js 2>&1); git -C "$PJ" checkout -q -- . ; git -C "$PJ" clean -qfd js; }
+  out=$(plan); check "untouched, the plan holds ($out)" grep -q '^The plan holds: 3 scripts, 2 folders' <<< "$out"
+  mkdir -p "$PJ/js/extra"; echo "'use strict';" > "$PJ/js/extra/thing.js"
+  out=$(plan); check "a folder with no row ($out)" grep -qF 'js/extra is not in the map (js/README.md)' <<< "$out"
+  echo "'use strict';" > "$PJ/js/app/forgotten.js"
+  out=$(plan); check "a script the page forgot ($out)" grep -qF 'index.html does not load js/app/forgotten.js' <<< "$out"
+  echo 'function wrong() { showStatus(); }' >> "$PJ/js/app/counter.js"
+  out=$(plan); check "a name from a later folder ($out)" grep -qF 'js/app/counter.js uses a name from js/gui, loaded after it' <<< "$out"
+  echo 'function peek() { return document.title; }' >> "$PJ/js/app/counter.js"
+  out=$(plan); check "the page, from the rules ($out)" grep -qF 'js/app/counter.js touches the page: document' <<< "$out"
+  { echo "'use strict';"; for i in $(seq 1 300); do echo "// line $i"; done; } > "$PJ/js/gui/page.js"
+  out=$(plan); check "a script of 301 lines ($out)" grep -qF 'js/gui/page.js: it is 301 lines long; the limit is 300' <<< "$out"
+  echo 'function wrong() { showStatus(); }' >> "$PJ/js/app/counter.js"
+  (cd "$PJ" && BASELINES=$TMP/baselines-js ./docker-test.sh --quick > "$TMP/plan-break.log" 2>&1); rc=$?
+  check "and the test run itself fails" test $rc -ne 0
+  check "naming the story" grep -q 'A place for everything' "$TMP/plan-break.log"
+  check "with the same words" grep -qF 'uses a name from js/gui, loaded after it' "$TMP/plan-break.log"
+  git -C "$PJ" checkout -q -- .
 fi
 
 echo "Kit tests: $PASS passed, $FAIL failed."
