@@ -1647,6 +1647,8 @@ UJ=$TMP/unit-js; init --type js "$UJ" "Unit Shop" >/dev/null 2>&1
 UV=$TMP/unit-java; init --type java "$UV" "Unit Shop" >/dev/null 2>&1
 flat() { tr '\n' ' ' < "$1" | tr -s ' '; } # a file as one line, so words that wrap are still found
 says() { grep -qF -- "$2" <<< "$(flat "$1")"; }
+# a built design document says these words: the .fodt, or the .odt it became where LibreOffice is
+doc_says() { if [ -f "$1.fodt" ]; then grep -qF -- "$2" "$1.fodt"; else unzip -p "$1.odt" content.xml | grep -qF -- "$2"; fi; }
 for row in "js|$UJ|with \`part('<folder>')\` and no page|gui-<subject>.test.js|tests/out/coverage.txt|## Adding a unit test" "java|$UV|plain JUnit test with no browser and no server|but the web layer|build/reports/jacoco/test/html/index.html|## Unit tests"; do
   IFS='|' read -r t d alone only report how <<< "$row"
   scenario "CLAUDE.md says every change comes with its unit tests ($t)"
@@ -1793,7 +1795,7 @@ else
   [ $rc -eq 0 ] || tail -n 30 "$TMP/unit-java.log"
   if command -v node >/dev/null; then
     (cd "$UV" && node docs/make-design-doc.js >/dev/null 2>&1)
-    check "the design document gives it" grep -qF '100% of lines and 100% of branches' "$UV/docs/Unit-Shop-design.fodt"
+    check "the design document gives it" doc_says "$UV/docs/Unit-Shop-design" '100% of lines and 100% of branches'
   fi
 fi
 
@@ -1907,7 +1909,7 @@ if [ -n "$FULL" ]; then
   check "for the unit tests alone and for all the tests" grep -q '^Folder  *All tests  *Unit tests alone  *Stories alone' "$PJ/tests/out/coverage.txt"
   check "the java project's full run too" grep -qx 'Coverage: 100% of lines, 100% of branches (line by line: build/reports/jacoco/test/html/index.html)' "$TMP/full-java.log"
   if (cd "$PJ" && BASELINES=$TMP/baselines-js ./docker-test.sh node docs/make-design-doc.js >/dev/null 2>&1); then
-    check "the design document gives it" grep -qF 'The last full run measured 100%.' "$PJ/docs/Full-js-design.fodt"
+    check "the design document gives it" doc_says "$PJ/docs/Full-js-design" 'The last full run measured 100%.'
   else bad "the design document did not build"; fi
 
   scenario "Code no test ran fails a js run, by name"
