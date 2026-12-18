@@ -16,7 +16,7 @@
 //   ![caption](tests/out/home.png){8}     ... 8 cm wide
 //   ---                     page break
 //   **bold**, *italic*, `code` inline
-//   {{name}}                a value: date, unitTests (JUnit), stories, or anything
+//   {{name}}                a value: date, unitTests (JUnit), coverage, stories, or anything
 //                           docs/design-data.js exports, if there is one
 const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
@@ -31,6 +31,15 @@ const results = fs.existsSync(RESULTS) ? fs.readdirSync(RESULTS).filter(f => /^T
 const countTests = dir => fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).reduce((n, e) =>
   n + (e.isDirectory() ? countTests(path.join(dir, e.name)) : e.name.endsWith('.java') ? (fs.readFileSync(path.join(dir, e.name), 'utf8').match(/@Test\b/g) || []).length : 0), 0) : 0;
 const unitTests = results.length ? results.reduce((n, f) => n + (fs.readFileSync(path.join(RESULTS, f), 'utf8').match(/<testcase /g) || []).length, 0) : countTests(path.join(ROOT, 'src/test/java'));
+// coverage: the lines and branches of src/main/java the last full run's tests ran (JaCoCo's report)
+const JACOCO = path.join(ROOT, 'build/reports/jacoco/test/jacocoTestReport.xml');
+const counter = type => { // the report's own totals are its last counters
+  const all = fs.existsSync(JACOCO) ? [...fs.readFileSync(JACOCO, 'utf8').matchAll(new RegExp(`<counter type="${type}" missed="(\\d+)" covered="(\\d+)"/>`, 'g'))] : [];
+  if (!all.length) return null;
+  const [, missed, covered] = all[all.length - 1].map(Number);
+  return missed === 0 ? 100 : Math.min(99, Math.floor(100 * covered / (missed + covered)));
+};
+const coverage = counter('LINE') == null ? 'not measured (no full run yet)' : `${counter('LINE')}% of lines and ${counter('BRANCH') ?? 100}% of branches`;
 // scenarios a normal run plays (outline rows count one each; @wip ones don't run)
 const STORIES = path.join(ROOT, 'tests/stories'), features = fs.readdirSync(STORIES).filter(f => f.endsWith('.feature'));
 function scenarios(file) {
@@ -50,6 +59,7 @@ function scenarios(file) {
 const VALUES = {
   date: new Date().toLocaleDateString('en-CA'), // local YYYY-MM-DD
   unitTests,
+  coverage,
   stories: features.reduce((a, f) => a + scenarios(f), 0),
   ...(fs.existsSync(path.join(__dirname, 'design-data.js')) ? require('./design-data.js') : {})
 };

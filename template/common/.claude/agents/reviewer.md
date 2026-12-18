@@ -26,6 +26,11 @@ Check, in this order:
 5. **Safety**: injected HTML, secrets, unchecked input, anything that reaches the network.
 6. **Text the user sees**: never "undefined", "NaN" or "[object Object]"; words as the story says.
 7. **Tests**: does every scenario have steps that would fail without the change?
+8. **Unit tests** (CLAUDE.md, "Unit tests"): reject a new or changed function that no unit
+   test in the diff calls; a rule with a number in it whose test is not named for the rule
+   with that number; a unit test of the rules that loads the page or a browser; and any
+   change that lowers the 100% coverage or leaves code out of its measure (the coverage
+   tool, the test runner, the build file), which only the owner may ask for.
 
 Answer with JSON only, nothing around it:
 {"approved": true, "reason": "one-sentence summary"}

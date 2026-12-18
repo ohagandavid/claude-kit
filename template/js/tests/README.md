@@ -15,12 +15,14 @@ Scenario: Several clicks are counted in the plural
 Run everything from the project folder, in the test container (Docker is the only thing
 the host needs):
 
-    ./docker-test.sh                  # syntax, unit tests, stories, screens photographed
+    ./docker-test.sh                  # syntax, unit tests, stories, screens photographed, coverage
     ./docker-test.sh --quick          # syntax, unit tests, stories; screens staged without pictures
     ./docker-test.sh --shots          # the screens only
     ./docker-test.sh --only home,counted
     ./docker-test.sh --story "plural" # just the stories whose scenario name matches (a regex)
     ./docker-test.sh --accept home    # make the last run's home picture its approved baseline (all: every screen)
+    ./docker-test.sh --quick --coverage  # a quick run that also measures coverage (a full run does by itself)
+    ./docker-test.sh --plan --quick   # say which stages a run would have, and stop
 
 In a terminal a run lists every check. When its output goes anywhere else (a file, a pipe,
 or Claude) it is quiet: one line per stage with its totals, and the full details of anything
@@ -33,13 +35,46 @@ choose either way. `UNIT_TESTS="<files>"` runs just those unit test files, and
 CHROMIUM_PATH=/path/to/chrome` to use a Chrome that is already installed). Exit code 0
 means everything passed. Output lands in `tests/out/`: `stories.html` and `screens.html`
 (Cucumber's reports, with every step), `unit.log`, one PNG per screen with a `.json`
-verdict beside it, and `index.html`, a contact sheet of every screen (green border = passed).
+verdict beside it, `index.html`, a contact sheet of every screen (green border = passed),
+and `coverage.txt` with `coverage.json`, how much of the app the tests ran.
 
 `./docker-test.sh` photographs the screens in Firefox and then Chromium
 (`SCREEN_BROWSER="firefox chromium"`, its default; set it to one browser for just that one).
 The first browser's pictures, report and contact sheet are in `tests/out/`, the second's in
 `tests/out/chromium/` (its diffs in `tests/out/chromium/diffs/`), and each browser has its
 own baselines. `--accept` accepts the named screens in every browser the last run used.
+
+## Every line of the app is tested
+
+A full run ends with a coverage stage (`tests/coverage.js`), and **fails unless the tests ran
+100% of the app's code**:
+
+    Coverage: 100% of the app's code ran (app 100, gui 100, main.js 100); 0 functions never ran (every script: tests/out/coverage.txt)
+
+It holds two things. All the tests together (unit tests and stories) ran every script
+`index.html` loads, in full. And the unit tests alone ran, in full, the rules: the folders
+that `js/README.md` does not mark as touching the page. A rule that only a story reaches is
+not unit-tested. Below either, the stage names what never ran:
+
+      js/app/counter.js: reset (line 24) never ran
+      js/app/counter.js: lines not run: 24
+      Coverage is below 100%: add a test for what never ran, or delete code nothing needs.
+
+`tests/out/coverage.txt` has every script with its share, the functions no test called and
+the lines holding code that never ran; `coverage.json` holds the same as data. In a terminal
+the line is a table: a row per folder with its share for all the tests and for each stage alone.
+
+- **The app's code** is every script `index.html` loads, counted in characters, leaving out
+  comments and blank space. A function "never ran" when no test called it though the code
+  around it ran. Both sides of an `if` or a `? :` count: the side no test took is not run.
+- **Node keeps the record itself** (`NODE_V8_COVERAGE`), so no package is involved. Only tests
+  that run in Node count: the screens photographed in a browser do not, which is why every
+  run also stages the screens in jsdom, without pictures.
+- **A full run measures by itself.** `--quick --coverage` measures a quick run and holds the
+  100% too. A `--story` or `UNIT_TESTS` run measures only with `--coverage`, is marked as
+  narrowed, and is not held: it ran only some tests. `--no-coverage` drops the stage.
+- **The 100% is not a setting.** The answer to a gap is a test, or deleting code nothing
+  needs. Lowering it, or leaving code out of the measure, is the owner's decision alone.
 
 ## Screens check themselves
 
@@ -106,7 +141,8 @@ keep it out of normal runs while it is being written.
 | [Playwright](https://playwright.dev) | Drives a headless browser for the screens and photographs them |
 | [acorn](https://github.com/acornjs/acorn) and `acorn-walk` | Read the app's scripts as a plan (`tests/layout.js`), to hold the folders to the map in `js/README.md` |
 | [pixelmatch](https://github.com/mapbox/pixelmatch) and [pngjs](https://github.com/pngjs/pngjs) | Compare each screen with its approved baseline |
-| `node:test` and `node:assert` | Node's own test runner, for the low-level invariants in `tests/unit/` |
+| `node:test` and `node:assert` | Node's own test runner, for the unit tests in `tests/unit/` |
+| Node's `NODE_V8_COVERAGE` | Node's own record of the code each test ran, read by `tests/coverage.js` |
 
 Versions are pinned in `package-lock.json`.
 
@@ -155,7 +191,64 @@ window size, start with `Given a 420 by 860 pixel window`. The picture lands in
 
 ## Adding a unit test
 
-Some checks are about the code rather than a person's story, such as an invariant over
-every item in a table. Put those in a `*.test.js` file in `tests/unit/`. There, `load()`
-gives a fresh app, `g.run(code)` evaluates code in it, and `g.play(fn, ...args)` runs a
-function in it.
+**Code is not done until it has unit tests.** Every function you add or change gets a unit
+test in a `*.test.js` file in `tests/unit/`, written with the code, not after it. The
+coverage stage fails a full run that leaves any of it unrun.
+
+A unit test loads only the part of the app it is about. `part('app')` gives that folder and
+the folders its row in `js/README.md` may build on, in a bare JavaScript context with no
+page; `g.run(code)` evaluates code there, and `g.play(fn, ...args)` runs a function there. So
+a failing test points at its own part, and nothing in the GUI can cause the failure or hide it.
+
+```js
+const test = require('node:test'), assert = require('node:assert/strict');
+const { part } = require('../harness');
+
+test('two counts read in the plural', () => {
+  const g = part('app');            // the rules, and no page
+  g.run('countOne(); countOne()');
+  assert.equal(g.run('status()'), 'Counted 2 times.');
+});
+```
+
+| Unit tests | Loads | What they check |
+| --- | --- | --- |
+| `rules-counter.test.js` | `part('app')` | One test for each rule of the counter (see below) |
+| `gui-counter.test.js` | the whole page | The GUI itself: the Count button, the status line, the canvas |
+| `harness.test.js` | the whole page | The harness: the canvas's slip notes, and a part on its own |
+| `vision.test.js` | nothing of the app | The looks check's own arithmetic |
+
+Only a test of the GUI itself (a button, a panel, a setting the browser remembers) loads the
+whole page, with `load()`, and its file is named `gui-<subject>.test.js`. The story
+`tests/stories/one-part-at-a-time.feature` fails a run in which any other file of unit tests
+loads the whole page. `UNIT_TESTS=tests/unit/rules-counter.test.js ./docker-test.sh --quick`
+runs one file's tests.
+
+### A rule with a number in it
+
+A rule of the app with a number in it (how many beads to a row, what a thing costs, when a
+timer runs out) gets a unit test of its own, named for the rule in a plain sentence that
+holds the number:
+
+```js
+const { part, rules } = require('../rules');
+const rule = rules('app');   // each test is handed a fresh part('app')
+
+rule('There is one bead more than the count, and the beads start again after 12 to a row', g => {
+  // ...
+});
+```
+
+It goes in the rules file for its subject, `tests/unit/rules-<subject>.test.js`. The story
+`rules-one-at-a-time.feature` lists every rule, and fails if a rule has no passing test of
+exactly that name, if a rules file holds a test the story does not list, or if a rules file
+has no scenario there. So a new rule means a new line in the story, and a test whose title is
+that line. Check each number in one test only, so that a wrong number fails the test named
+for its rule and no other.
+
+The story's last scenario proves that: it runs a rules file on a copy of the app with one
+number changed as it loads (`tests/rules.js`), and expects exactly one test to fail. To try a
+number by hand:
+
+    RULES_EDIT='[{"file":"js/app/counter.js","from":"% 12","to":"% 10"}]' \
+      node --test tests/unit/rules-counter.test.js

@@ -37,7 +37,8 @@ calls for it (`model:` in the agent file, or the script settings below).
      `./review-swarm.sh docs/plans/<task>.json` checks ownership, has an Opus reviewer read
      each diff, merges the approved ones one at a time with the full tests, and sends
      rejections back. Repeat both while tasks wait on others. Read only their summary lines.
-5. **Check**: `test-runner` with the full run; `reviewer` on the whole branch against the story.
+5. **Check**: `test-runner` with the full run, which includes the coverage (it fails below
+   100%); `reviewer` on the whole branch against the story.
 6. **Document**: `doc-writer` updates the design document.
 7. **Ship**: the rest of the workflow (merge to main locally, artifact where there is
    one), and **never push without the owner's say-so**.
@@ -86,6 +87,10 @@ A small change (one file, obvious) needs no plan: story, then one `implementer`,
   failures, and plans with tasks not yet merged. Run it again any time for the same lines.
   The hooks need `jq`; without it they let everything through, and these lines say so: tell
   the owner before you hand work to subagents.
+- **No code without its unit tests.** Every task that owns code owns its unit tests, and
+  writes them with the code (CLAUDE.md, "Unit tests"). The full run fails below 100%
+  coverage; the `reviewer` rejects an untested function or rule, and any lowering of the
+  100%. Only the owner can lower it or leave code out of the measure: ask, don't decide.
 - **Scoped context.** Give a worker its task, the contract and the files it names, not
   the whole repo or this conversation.
 - **Caps on every loop.** A worker gets 3 tries to make its tests pass, then stops and

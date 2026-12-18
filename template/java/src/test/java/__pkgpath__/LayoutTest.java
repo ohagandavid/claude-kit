@@ -17,14 +17,18 @@ import org.junit.jupiter.api.Test;
 /**
  * Holds the code to its plan: the table in src/main/java/__pkgpath__/README.md, a package for
  * each part of the app and what each may build on. The table is the source, so growing the
- * app means adding a row there, not changing this test.
+ * app means adding a row there, not changing this test. It also holds the unit tests to
+ * their plan: a test class for every class, and no browser in the tests of the rules.
  */
 class LayoutTest {
     private static final String BASE = "__package__";
     private static final Path MAIN = Path.of("src/main/java");
+    private static final Path TESTS = Path.of("src/test/java");
     private static final Path MAP = MAIN.resolve("__pkgpath__/README.md");
     private static final int MAX_LINES = 300;
-    private static final Pattern ROW = Pattern.compile("^\\|\\s*`([\\w.]+)`\\s*\\|([^|]*)\\|([^|]*)\\|");
+    private static final Pattern ROW = Pattern.compile("^\\|\\s*`([\\w.]+)`\\s*\\|([^|]*)\\|([^|]*)\\|([^|]*)\\|");
+    /** What only a test of the web layer may use: the browser, the page objects, the running app. */
+    private static final Pattern BROWSER = Pattern.compile("^import\\s+(?:static\\s+)?(com\\.microsoft\\.playwright\\.|" + Pattern.quote(BASE) + "\\.(?:pages|support)\\.)");
     private static final Pattern IMPORT = Pattern.compile("^import\\s+(?:static\\s+)?([\\w.]+)\\s*;");
 
     /** The map's rows, in order: each package and the packages it may build on. */
@@ -42,6 +46,16 @@ class LayoutTest {
             rows.put(m.group(1), may);
         }
         return rows;
+    }
+
+    /** The packages whose row says they serve the web: the only ones whose tests may use a browser or the running app. */
+    private static List<String> web() throws IOException {
+        List<String> out = new ArrayList<>();
+        for (String line : Files.readAllLines(MAP)) {
+            Matcher m = ROW.matcher(line);
+            if (m.find() && m.group(4).trim().toLowerCase().startsWith("yes")) out.add(m.group(1));
+        }
+        return out;
     }
 
     private static List<Path> sources(Path root) throws IOException {
@@ -101,10 +115,39 @@ class LayoutTest {
     }
 
     @Test
+    void everyClassHasItsTestClass() throws IOException {
+        List<String> wrong = new ArrayList<>();
+        for (Path f : sources(MAIN)) {
+            String name = f.getFileName().toString().replace(".java", "");
+            if (name.equals("package-info") || name.equals("module-info")) continue;
+            Path test = TESTS.resolve(MAIN.relativize(f.getParent())).resolve(name + "Test.java");
+            if (!Files.exists(test)) wrong.add(name + " has no unit test: " + name + "Test is missing (" + test + ")");
+        }
+        none(wrong, "Classes without a test class (CLAUDE.md, \"Unit tests\")");
+    }
+
+    @Test
+    void onlyTheWebLayersTestsUseABrowserOrTheRunningApp() throws IOException {
+        Map<String, List<String>> rows = map();
+        List<String> web = web();
+        List<String> wrong = new ArrayList<>();
+        for (Path f : sources(TESTS)) {
+            String p = TESTS.relativize(f.getParent()).toString().replace('/', '.').replace('\\', '.');
+            // pages, steps and support are the tests' own tools, not rows of the map
+            if (!rows.containsKey(p) || web.contains(p)) continue;
+            for (String line : Files.readAllLines(f)) {
+                Matcher m = BROWSER.matcher(line.trim());
+                if (m.find()) wrong.add(f + " imports " + m.group(1) + "..., but " + p + " does not serve the web: its tests are plain JUnit, with no browser and no server");
+            }
+        }
+        none(wrong, "Unit tests of the rules that reach for the web (" + MAP + ")");
+    }
+
+    @Test
     void noSourceFileIsLongerThanTheLimit() throws IOException {
         List<String> wrong = new ArrayList<>();
         List<Path> all = new ArrayList<>(sources(MAIN));
-        all.addAll(sources(Path.of("src/test/java")));
+        all.addAll(sources(TESTS));
         for (Path f : all) {
             int n = Files.readAllLines(f).size();
             if (n > MAX_LINES) wrong.add(f + ": it is " + n + " lines long; the limit is " + MAX_LINES);

@@ -24,8 +24,10 @@ function run(world, args, { tty = false, env = {} } = {}) {
 function fixtures(world, tags) {
   // a local npm install, or the copy on PATH (the Docker image keeps its packages in /opt/app)
   const local = path.join(ROOT, 'node_modules', '.bin', 'cucumber-js');
+  const env = { ...process.env, TEST_QUIET: '1', TEST_STAGE: 'Checks' };
+  delete env.NODE_V8_COVERAGE; // a run that measures coverage counts its own tests, not the fixtures'
   const r = spawnSync(fs.existsSync(local) ? local : 'cucumber-js', ['-c', 'tests/fixtures/quiet/cucumber.js', '--tags', tags],
-    { cwd: ROOT, env: { ...process.env, TEST_QUIET: '1', TEST_STAGE: 'Checks' }, encoding: 'utf8', timeout: 50000 });
+    { cwd: ROOT, env, encoding: 'utf8', timeout: 50000 });
   world.out = plain(r.stdout + r.stderr); world.code = r.status; world.lines = world.out.split('\n').filter(l => l.trim());
 }
 
@@ -43,7 +45,7 @@ When('the home screen has changed from its baseline', function () { fixtures(thi
 
 Then('the output has one line per stage, with its count: syntax, unit tests, stories', function () {
   assert.match(this.out, /^Syntax: ok, all \d+ scripts parse$/m);
-  assert.match(this.out, /^Unit tests: 2 passed, 0 failed \(every test: tests\/out\/unit.log\)$/m);
+  assert.match(this.out, /^Unit tests: 4 passed, 0 failed \(every test: tests\/out\/unit.log\)$/m);
   assert.match(this.out, /^Stories: 1 passed \(\d+ s\)$/m);
   assert.ok(!/==/.test(this.out), 'no stage headings');
 });
@@ -85,8 +87,10 @@ Then('{string} lists only failures and totals even in a terminal', function (fla
 });
 Then('tests\\/out\\/unit.log lists every unit test', function () {
   this.unitLog = fs.readFileSync(path.join(this.scratch, 'unit.log'), 'utf8');
-  assert.equal((this.unitLog.match(/^✔ /gm) || []).length, 2, this.unitLog);
+  assert.equal((this.unitLog.match(/^✔ /gm) || []).length, 4, this.unitLog);
 });
 Then('tests\\/out\\/stories.html reports every story', function () {
   assert.ok(fs.readFileSync(path.join(this.scratch, 'stories.html'), 'utf8').includes(ONE));
 });
+
+module.exports = { run, ONE };

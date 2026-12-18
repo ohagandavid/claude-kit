@@ -19,7 +19,7 @@ Table: The app at a glance
 | Platform | A web app served by Java 21 (`./gradlew run`, port 8080) |
 | Technology | Java 21 with the JDK's own HTTP server; pages in plain HTML, CSS and JavaScript |
 | Build | Gradle (Kotlin DSL) |
-| Tests | {{stories}} stories and {{unitTests}} JUnit tests, in Chromium with Playwright for Java |
+| Tests | {{stories}} stories and {{unitTests}} JUnit tests, in Chromium with Playwright for Java; {{coverage}} of the Java code run by them |
 
 ## 2. Design pillars
 
@@ -39,5 +39,9 @@ The code has a plan, written down in `src/main/java/__pkgpath__/README.md`: a pa
 ## 4. Testing
 
 Every request starts as a Gherkin story in `tests/stories/`, approved before any code is written, and the full run passes before anything is merged. {{stories}} stories play the real app in a headless Chromium through Cucumber-JVM, reaching the page only through page objects; {{unitTests}} JUnit tests check the server and the page directly. A failed test leaves a Playwright trace in `build/traces/`.
+
+### Unit tests and coverage
+
+Every class has a test class of its name, written with it, and every method a JUnit 5 test; a rule with a number in it has a test whose name holds the number. Outside the web layer the unit tests use no browser and no server. JaCoCo measures which lines and branches of the Java code the JUnit tests and the stories ran, and a full run fails below 100% of either, naming what never ran. The last full run measured {{coverage}}.
 
 > Replace these sections with the real design as the app grows. Every number should come from a placeholder so the document never drifts from the build.

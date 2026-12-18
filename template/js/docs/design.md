@@ -18,7 +18,7 @@ Table: The app at a glance
 |---|---|
 | Platform | Any modern browser; no build step, no dependencies |
 | Technology | Plain JavaScript, HTML and CSS |
-| Tests | {{unitTests}} unit tests, {{stories}} stories, {{screens}} screens |
+| Tests | {{unitTests}} unit tests, {{stories}} stories, {{screens}} screens; {{coverage}} of the code run by them |
 
 ## 2. Design pillars
 
@@ -42,5 +42,9 @@ The code has a plan, written down in `js/README.md`: a folder for each part of t
 ## 4. Testing
 
 Every request starts as a Gherkin story in `tests/stories/`, approved before any code is written, and the full run passes before anything is merged. {{stories}} stories play the real app in jsdom; {{screens}} screens are photographed in a headless browser, checked for errors, blank pictures and slips such as "NaN" on screen, and compared with approved baselines so only changed screens need a look. In every story the canvas also notes drawing slips such as a NaN coordinate or "undefined" text.
+
+### Unit tests and coverage
+
+Every function has a unit test, written with it. {{unitTests}} unit tests check the code a part at a time: the rules are loaded alone, with no page, and each rule with a number in it has a test named for the rule in a plain sentence that holds the number. Only the tests of the GUI itself load the whole page. A full run measures how much of the app's code the tests ran, with Node's own record, and fails below 100%: all the tests together must run every script, and the unit tests alone the rules. The last full run measured {{coverage}}.
 
 > Replace these sections with the real design as the app grows. Every number should come from a placeholder so the document never drifts from the build.

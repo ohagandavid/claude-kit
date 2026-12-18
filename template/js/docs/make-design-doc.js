@@ -16,7 +16,7 @@
 //   ![caption](tests/out/home.png){8}     ... 8 cm wide
 //   ---                     page break
 //   **bold**, *italic*, `code` inline
-//   {{name}}                a value: date, unitTests, stories, screens, or anything
+//   {{name}}                a value: date, unitTests, coverage, stories, screens, or anything
 //                           docs/design-data.js exports (it may load the app through
 //                           tests/harness.js and read its real data)
 const fs = require('fs'), path = require('path');
@@ -29,6 +29,9 @@ const SRC = path.join(__dirname, 'design.md');
 const unitLog = path.join(ROOT, 'tests/out/unit.log'), ran = fs.existsSync(unitLog) && fs.readFileSync(unitLog, 'utf8').match(/^ℹ tests (\d+)$/m);
 const unitDir = path.join(ROOT, 'tests/unit');
 const unitTests = ran ? +ran[1] : (fs.existsSync(unitDir) ? fs.readdirSync(unitDir) : []).map(f => (fs.readFileSync(path.join(unitDir, f), 'utf8').match(/\btest\(/g) || []).length).reduce((a, b) => a + b, 0);
+// coverage: the share of the app's code the last full run's tests ran (tests/coverage.js)
+const covFile = path.join(ROOT, 'tests/out/coverage.json'), cov = fs.existsSync(covFile) ? JSON.parse(fs.readFileSync(covFile, 'utf8')) : null;
+const coverage = cov && !cov.narrowed && cov.app.code ? `${cov.app.share < 100 ? Math.min(99.9, cov.app.share).toFixed(1) : 100}%` : 'not measured (no full run yet)';
 // scenarios a normal run plays (outline rows count one each; @wip ones don't run)
 const STORIES = path.join(ROOT, 'tests/stories'), features = fs.readdirSync(STORIES).filter(f => f.endsWith('.feature'));
 function scenarios(file) {
@@ -48,6 +51,7 @@ function scenarios(file) {
 const VALUES = {
   date: new Date().toLocaleDateString('en-CA'), // local YYYY-MM-DD
   unitTests,
+  coverage,
   stories: features.filter(f => f !== 'screens.feature').reduce((a, f) => a + scenarios(f), 0),
   screens: features.includes('screens.feature') ? scenarios('screens.feature') : 0,
   ...(fs.existsSync(path.join(__dirname, 'design-data.js')) ? require('./design-data.js') : {})

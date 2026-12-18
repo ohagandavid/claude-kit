@@ -23,10 +23,17 @@ Rules:
 - Follow the contract to the letter: names, ids and shapes. Other tasks rely on it.
 - Make the task's scenarios pass, with the narrowest test command CLAUDE.md gives (for
   example one story), then the quick suite.
+- **Write the unit tests with the code** (CLAUDE.md, "Unit tests"): a unit test for every
+  function you add or change, and for each rule with a number in it a test named for the
+  rule in a plain sentence that holds the number. A full run fails below 100% coverage, so
+  run the coverage check CLAUDE.md names before you finish; the answer to code no test ran
+  is a test, or deleting the code. Never lower the 100% or leave code out of the measure.
+  You are not done while a function or rule of yours has no unit test.
 - **At most 3 tries.** If the tests still fail after your third attempt at a fix, stop.
   Report what fails (the failing lines only), what you tried and what you suspect.
 - Commit your work on your branch before you finish, with a message saying what the task
   adds. Never push, merge, reset or delete branches.
 - Comments say why, in full sentences. Follow CLAUDE.md's style section.
 
-Finish with three lines: DONE or STOPPED, the commit, and the tests you ran with their result.
+Finish with three lines: DONE or STOPPED, the commit, and the tests you ran with their
+result, the coverage line included.

@@ -30,7 +30,12 @@ new type is, how it is tested, and what its placeholder app does. After the owne
 5. **`.claude/orchestra.env`**: `TEST_CMD` (the full run before each swarm merge),
    `QUICK_TEST_CMD`, `WORKER_BASH` (only the test commands a headless worker needs).
 6. **`docker-test.sh`** and a **placeholder app** whose tests, stories and design doc pass,
-   so the pipeline is proven before the first real request; its failures in
+   so the pipeline is proven before the first real request. **Unit tests and coverage**, as
+   in js and java (`tests/stories/unit-tests.feature`): the type's own unit test runner, a
+   coverage tool whose measure a full run holds at 100% (failing below it and naming what
+   never ran, never held on a narrowed run), a placeholder app that starts at 100%, a
+   check that every unit of code has its test, a "Unit tests" section in its `CLAUDE.md`,
+   and `{{coverage}}` in its design doc; its failures in
    `tests/out/fails.txt` if it can, which `status.sh` and `test-runner` read.
 7. **`.mcp.json`** if a browser or other MCP server helps: pinned version, headless.
 8. **`test-kit.sh`**: a scenario that makes a project of the type and checks its files,

@@ -36,6 +36,9 @@ folder for each subject of its rules, with the GUI last.
 5. **A new script** goes in the folder for its part of the app, starts with `'use strict';`
    and a comment saying what it holds, and gets a `<script>` tag in `index.html` among its
    folder's tags (after any script of that folder whose names it uses as it loads).
+6. **Every function has a unit test**, written with it: the rules a part at a time with no
+   page, the GUI as a page. A full run fails unless the tests ran all of the code
+   (`tests/README.md`, "Every line of the app is tested").
 
 The story `tests/stories/a-place-for-everything.feature` checks all of this on every test
 run, and `node tests/layout.js` lists what breaks the plan at any time (in the test
@@ -43,12 +46,14 @@ container: `./docker-test.sh node tests/layout.js`).
 
 ## Trying a part on its own
 
-`tests/harness.js` loads the whole page with `load()`, or just some folders into a bare
-JavaScript context, with no page at all, with `bare()`:
+`tests/harness.js` loads the whole page with `load()`, or one part by name into a bare
+JavaScript context, with no page at all, with `part()`: the folder and the folders its row
+may build on. The unit tests of the rules load their part this way (`tests/README.md`,
+"Adding a unit test"); a folder that touches the page is refused, and tested as a page.
 
 ```js
-const { bare } = require('./tests/harness');
-const g = bare(['app']);
+const { part } = require('./tests/harness');
+const g = part('app');
 g.run('countOne(); countOne()');
 g.run('status()');   // 'Counted 2 times.'
 ```

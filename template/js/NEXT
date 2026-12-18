@@ -3,6 +3,7 @@ Next:
   ./docker-test.sh            # or: npm ci && ./run-tests.sh (see CLAUDE.md section 2)
   git add -A && git commit -m "Start from the Claude starter kit"
   npx @playwright/mcp@0.0.87 install-browser chrome-for-testing   # once per machine, about 170 MB: the browser for the Playwright MCP server (.mcp.json)
-Then replace the placeholder app (index.html, js/main.js, style.css, tests/stories/counter.feature,
-tests/stories/steps/counter.js, docs/design.md) with the real one, story first: ask Claude for
+Then replace the placeholder app (index.html, js/, style.css, tests/stories/counter.feature,
+tests/stories/steps/counter.js, the unit tests of the counter in tests/unit/ with their rules in
+tests/stories/rules-one-at-a-time.feature, docs/design.md) with the real one, story first: ask Claude for
 it and the orchestra in .claude/ takes it from there (CLAUDE.md, "The orchestra").

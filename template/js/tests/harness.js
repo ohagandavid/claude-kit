@@ -6,7 +6,9 @@
 // jsdom leaves out two things an interactive app needs, and they are stubbed here, nothing else:
 //   - canvas drawing: getContext('2d') returns an object that accepts any call and notes slips;
 //   - the clock: see prelude() below, which the browser engine uses too.
-// The stories (tests/stories) and the unit tests (tests/unit) both load the app through here.
+// The stories (tests/stories) and the unit tests (tests/unit) both load the app through here:
+// the stories and the unit tests of the GUI as a page with load(), the unit tests of the rules
+// a part at a time with part().
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const { JSDOM, VirtualConsole } = require('jsdom');
 
@@ -153,10 +155,25 @@ function bare(folders, opts = {}) {
 // The app's folders, in the order the page loads them.
 const FOLDERS = [...new Set(SCRIPTS.map(f => f.split('/').slice(0, 2).join('/')).filter(f => !f.endsWith('.js')))].map(f => f.slice(3));
 
+// One part of the app, by name: its folder and the folders its row in js/README.md may build on
+// (and theirs), in the page's order, in a bare context as bare() makes it. part('app') is the
+// rules with no page. A unit test of the rules loads its part this way (tests/unit;
+// tests/README.md). A folder the map marks as touching the page is refused: load() runs those.
+function part(name, opts) {
+  if (!FOLDERS.includes(name)) throw new Error(`The app has no part "${name}". Its parts are ${FOLDERS.join(', ')}.`);
+  const rows = require('./layout').map(), row = d => rows.find(r => r.folder === `js/${d}`);
+  const needs = new Set();
+  const add = d => { if (needs.has(d)) return; needs.add(d); for (const m of (row(d) || { may: [] }).may) add(m.slice(3)); };
+  add(name);
+  const paged = [...needs].filter(d => (row(d) || {}).page);
+  if (paged.length) throw new Error(`The part "${name}" needs the page (js/${paged[0]} touches it). Load the whole page with load().`);
+  return bare(FOLDERS.filter(d => needs.has(d)), opts);
+}
+
 // Flags rendering slips like "undefined", "NaN" or "[object Object]" in visible HTML.
 function badText(html) {
   const text = html.replace(/<[^>]*>/g, ' ');
   const m = text.match(/\bundefined\b|\bNaN\b|\[object Object\]|\bnull\b|Infinity/);
   return m ? text.slice(Math.max(0, m.index - 60), m.index + 60).replace(/\s+/g, ' ') : null;
 }
-module.exports = { load, bare, prelude, badText, seedRandom, anyFn, canvasSlips, EPOCH, SCRIPTS, FOLDERS, ROOT, HOST };
+module.exports = { load, bare, part, prelude, badText, seedRandom, anyFn, canvasSlips, EPOCH, SCRIPTS, FOLDERS, ROOT, HOST };
