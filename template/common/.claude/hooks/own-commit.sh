@@ -12,7 +12,7 @@ cmd=$(jq -r '.tool_input.command // empty' <<< "$input")
 # Is it a commit? Quotes are taken off first ("git" commi"t" is git commit to a shell). Then:
 # git, by any path, maybe with options (-C <dir>, -c k=v, --no-pager, --git-dir=...), then
 # commit as a word of its own; or an alias made on the command line, which could be one.
-plain=${cmd//\"/}; plain=${plain//\'/}
+plain=${cmd//\"/}; plain=${plain//\'/}; plain=${plain//\\/} # comm\it is commit too
 if ! grep -Eq '(^|[^[:alnum:]_.-])git([[:space:]]+(-[Cc][[:space:]]+[^[:space:]]+|-[^[:space:]]+))*[[:space:]]+commit([[:space:]]|$|[;&|)])' <<< "$plain" \
   && ! grep -Eq '(^|[^[:alnum:]_.-])git[[:space:]].*alias\.' <<< "$plain"; then
   exit 0
@@ -44,12 +44,15 @@ reasons=() bad=()
 stories=
 for top in "${tops[@]}"; do
   hook=$top/.claude/hooks/own-files.sh
-  skip=
+  old=
   while IFS= read -r -d '' entry; do
-    if [ -n "$skip" ]; then skip=; continue; fi
-    st=${entry:0:2} path=${entry:3}
+    # A rename or copy is followed by its old path, with no status letters. A copy leaves the
+    # old file as it was; a rename takes it away, so the old path is judged as well (a locked
+    # story must not leave under a new name).
+    if [ "$old" = copy ]; then old=; continue; fi
+    if [ "$old" = rename ]; then old=; st='D ' path=$entry; else st=${entry:0:2} path=${entry:3}; fi
     case $path in tests/stories/*.feature) stories=1 ;; esac
-    case $st in R*|C*) skip=1 ;; esac # a rename or copy is followed by its old path
+    case $st in R*) old=rename ;; C*) old=copy ;; esac
     out=$(jq -nc --arg f "$top/$path" --arg a "$agent" --arg c "$top" \
       '{hook_event_name: "PreToolUse", tool_name: "Write", cwd: $c, tool_input: {file_path: $f}} + (if $a == "" then {} else {agent_type: $a} end)' | "$hook")
     [ -n "$out" ] || continue

@@ -1245,6 +1245,7 @@ git "commit" -am x
 git commi"t" -am x
 /usr/bin/git commit -am x
 git -c alias.c=commit c -am x
+git comm\it -am x
 ROWS
 check "what is not a commit still passes" test "$(commit_hook "$D" implementer "git log --grep commit; echo git-commit")" = allow
 git -C "$D" checkout -q -- CLAUDE.md; (cd "$D" && .claude/own-task.sh --clear >/dev/null)
@@ -1269,6 +1270,10 @@ git -C "$D" rm -q "$ST"
 out=$(commit_hook "$D" "" "git commit -m x")
 check "deleting an approved story is refused at the commit ($out)" grep -qF "$ST is an approved story" <<< "$out"
 git -C "$D" reset -q HEAD -- "$ST"; git -C "$D" checkout -q -- "$ST"
+git -C "$D" mv "$ST" tests/stories/renamed6.feature
+out=$(commit_hook "$D" "" "git commit -m x")
+check "renaming an approved story away is refused at the commit ($out)" grep -qF "$ST is an approved story" <<< "$out"
+git -C "$D" mv tests/stories/renamed6.feature "$ST"
 echo "Feature: New" > "$D/tests/stories/new6.feature"; git -C "$D" add tests/stories/new6.feature
 check "a new story, staged but never committed, is not locked" test "$(commit_hook "$D" "" "git commit -m x")" = allow
 git -C "$D" rm -q --cached tests/stories/new6.feature; mv "$D/tests/stories/new6.feature" "$TMP/new6-$PTYPE.feature"
