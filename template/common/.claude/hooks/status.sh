@@ -4,13 +4,16 @@
 # for the owner's OK, the last test run's failures, and plans with tasks not yet merged.
 # Each line appears only when it has something to say. Its output goes to Claude as context.
 input=$([ -t 0 ] || cat)
-cwd=$(jq -r '.cwd // empty' <<< "$input" 2>/dev/null)
+cwd=$(command -v jq >/dev/null && jq -r '.cwd // empty' <<< "$input" 2>/dev/null)
 cwd=${cwd:-$PWD}
 top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
 cd "$top" || exit 0
 branch=$(git branch --show-current 2>/dev/null)
 others=$(( $(git worktree list 2>/dev/null | wc -l) - 1 ))
 if [ "$(realpath "$(git rev-parse --git-dir)")" = "$(realpath "$(git rev-parse --git-common-dir)")" ]; then where="the main checkout"; else where="a worktree"; fi
+# Without jq every hook lets everything through; a hook can't tell Claude so (what it writes
+# to stderr is not shown), but these lines are read, so this is where it is said.
+command -v jq >/dev/null || echo "jq is missing on this machine, so this project's guards are off: file ownership, the commit guard, the commit-before-stopping rule and the reading agents' limits are not being checked. Install it with: sudo apt install jq. Tell the owner before you hand work to subagents."
 line="Branch ${branch:-(detached)} in $where, $top"
 [ "$others" -gt 0 ] && line+=" ($others other worktree$([ "$others" -gt 1 ] && echo s); git worktree list)"
 echo "$line."

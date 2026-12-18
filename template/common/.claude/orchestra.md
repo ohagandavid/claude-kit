@@ -64,12 +64,22 @@ A small change (one file, obvious) needs no plan: story, then one `implementer`,
   (`.claude/hooks/own-commit.sh`) checks every changed file in the worktree against the
   same rules when a `git commit` runs, and refuses the commit with the files to undo.
   `review-swarm.sh` still rejects any branch that strays before a model is asked.
+- **Readers only read.** `reviewer`, `planner` and `story-writer` get the few git commands
+  their job needs and nothing else (`.claude/hooks/agent-bash.sh`): `git diff`, `log`, `show`
+  and `status` for the reviewer, `log`, `diff` and `status` for the planner, `status`, `log`,
+  `add` and `commit` for the story-writer. One command per call, no pipe, redirect, `&&` or
+  `;`. (The commands listed in an agent's `tools:` limit nothing in Claude Code; the hook does.)
+- **Subagent worktrees start from here.** The settings (`worktree.baseRef: "head"`) start an
+  `implementer`'s or `designer`'s worktree from the session's last commit, so it has the story
+  and the plan whether or not they were pushed. Commit the plan before you start one.
 - **Commit before you finish.** An `implementer` or `designer`, or a session with a claimed
   task (a swarm worker), that tries to stop with uncommitted changes is sent back once to
   commit them (`.claude/hooks/commit-first.sh`).
 - **Where am I?** Each session starts with a few lines from `.claude/hooks/status.sh`: the
   branch and worktree, the claim here, a story awaiting the owner's OK, the last run's
   failures, and plans with tasks not yet merged. Run it again any time for the same lines.
+  The hooks need `jq`; without it they let everything through, and these lines say so: tell
+  the owner before you hand work to subagents.
 - **Scoped context.** Give a worker its task, the contract and the files it names, not
   the whole repo or this conversation.
 - **Caps on every loop.** A worker gets 3 tries to make its tests pass, then stops and

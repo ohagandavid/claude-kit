@@ -98,6 +98,9 @@ done < <(printf '%s\n' "${!from[@]}" | sort)
 echo "Starter kit ($TYPE: $(head -n1 "$KIT/$TYPE/TYPE")) copied into $DEST as \"$NAME\" ($SLUG)."
 if [ ${#skipped[@]} -gt 0 ]; then echo "Already there, left alone (merge by hand):"; printf '  %s\n' "${skipped[@]}"; fi
 [ -d "$DEST/.git" ] || { git -C "$DEST" init -q -b main && echo "Started a git repo on main."; }
+# What the project needs from this machine, said now rather than found out later.
+command -v jq >/dev/null || echo "Note: jq is not installed. The project's hooks need it: without it file ownership, the commit guard and the agents' limits are not checked (new sessions are told so). Install it with: sudo apt install jq"
+command -v docker >/dev/null || echo "Note: docker is not installed. The full test run (./docker-test.sh) needs it; CLAUDE.md section 2 gives the run on the host instead."
 if [ -f "$KIT/$TYPE/NEXT" ]; then
   echo; sed -e "s|__DEST__|$DEST|g" "$KIT/$TYPE/NEXT"
 fi

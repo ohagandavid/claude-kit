@@ -21,8 +21,10 @@ new type is, how it is tested, and what its placeholder app does. After the owne
 4. **`.claude/settings.json`**: start from java's. Allow the type's test and build commands,
    `.claude/own-task.sh`, `.claude/hooks/status.sh`, the swarm scripts and local git; keep
    the same ask and deny lists (push: ask only if a push deploys, otherwise deny); keep
-   every hook (`own-files.sh`, `own-commit.sh`, `commit-first.sh` on Stop and SubagentStop,
-   `status.sh` on SessionStart) and `enabledMcpjsonServers` if it has `.mcp.json`.
+   every hook (`own-files.sh`, `own-commit.sh` and `agent-bash.sh` on Bash, `commit-first.sh`
+   on Stop and SubagentStop, `status.sh` on SessionStart), `"worktree": {"baseRef": "head"}`
+   (without it a subagent's worktree starts from the remote's main and lacks the plan), and
+   `enabledMcpjsonServers` if it has `.mcp.json`.
    A type-only hook goes in `template/<type>/.claude/hooks/`, like js's `js-syntax.sh`.
 5. **`.claude/orchestra.env`**: `TEST_CMD` (the full run before each swarm merge),
    `QUICK_TEST_CMD`, `WORKER_BASH` (only the test commands a headless worker needs).

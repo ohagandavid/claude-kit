@@ -37,7 +37,7 @@ gate() {
     owns_path "$id" "$f" || bad+=("$f")
   done < <(git diff --name-only "$BASE...swarm/$name")
   if [ ${#bad[@]} -gt 0 ]; then
-    printf 'Changed files the task does not own: %s. Revert those changes (git checkout %s -- <file>, then commit) and keep to: %s.' \
+    printf 'Changed files the task does not own: %s. Undo those changes (git restore --source=%s -- <file>, or git rm <file> for a file this branch added; then commit) and keep to: %s.' \
       "$(IFS=,; echo "${bad[*]}")" "$BASE" "$(plan_task "$id" '.owns // [] | join(", ")')"
     return
   fi

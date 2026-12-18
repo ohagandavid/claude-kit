@@ -37,5 +37,5 @@ done < <(git -C "$top" status --porcelain=v1 -z --untracked-files=all)
 # one reason per distinct message (a lane refusal reads the same for every file but its name)
 msg=$(printf '%s\n' "${reasons[@]}" | awk '!seen[$0]++' | head -n 5 | paste -sd' ')
 files=$(printf '%s\n' "${bad[@]}" | paste -sd, | sed 's/,/, /g')
-jq -nc --arg r "Not committed: the worktree has changes you may not commit ($files). $msg Undo your change to those files (git checkout -- <file>, or delete a new one), or ask the main session for them." \
+jq -nc --arg r "Not committed: the worktree has changes you may not commit ($files). $msg Undo your change to those files (git restore <file>, or rm a new one), or ask the main session for them." \
   '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
