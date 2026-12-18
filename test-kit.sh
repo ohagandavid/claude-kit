@@ -4,7 +4,10 @@
 #   ./test-kit.sh             the kit's scenarios (a minute or two: one real Gradle run, for the
 #                             Java type's traces; the first one downloads Gradle and the libraries)
 #   ./test-kit.sh --no-gradle the same without that Gradle run (a few seconds)
-#   ./test-kit.sh --full      also make a project of each type and run its full Docker test run
+#   ./test-kit.sh --full      also make a project of each type and run its full Docker test run,
+#                             run two Java worktrees' Docker tests at once from an empty Gradle
+#                             cache, and have each type's Playwright MCP server open a page
+#                             (fetching its browser, about 170 MB, if this machine lacks it)
 #   ./test-kit.sh --live      also run one real Claude Code session (Haiku, 10 to 15 cents) in a
 #                             scratch project, to check what only the real thing can show:
 #                             where a subagent's worktree starts and what the hooks are sent
@@ -418,9 +421,9 @@ scenario "Java swarms with the same scripts as the JS type"
 for f in swarm.sh review-swarm.sh .claude/swarm-lib.sh; do check "$f identical to js" cmp "$J/$f" "$JS/$f"; done
 check "swarm.sh executable" test -x "$J/swarm.sh"
 E=$J/.claude/orchestra.env
-check "full run is Gradle" grep -qx 'TEST_CMD="./gradlew clean test --console=plain"' "$E"
-check "quick run is Gradle" grep -qx 'QUICK_TEST_CMD="./gradlew test --console=plain"' "$E"
-check "workers may run Gradle tests and Playwright only" grep -qx 'WORKER_BASH="Bash(./gradlew test:\*),Bash(./gradlew clean test:\*),Bash(./gradlew playwright:\*)"' "$E"
+check "full run is Gradle, in the test container" grep -qx 'TEST_CMD="./docker-test.sh ./gradlew clean test --console=plain"' "$E"
+check "quick run is the test container" grep -qx 'QUICK_TEST_CMD="./docker-test.sh"' "$E"
+check "workers may run the test container only" grep -qx 'WORKER_BASH="Bash(./docker-test.sh:\*)"' "$E"
 check "review checklist in CLAUDE.md" has "$C" "## 6. Review checklist"
 for w in 'Thread.sleep' 'XPath' 'an empty test' 'fixed test user'; do check "checklist: $w" bash -c "sed -n '/## 6. Review checklist/,/## 7/p' '$C' | grep -qF '$w'"; done
 check "env and checklist are all that differ in .claude/ besides the designer and settings" bash -c "diff -rq '$J/.claude' '$JS/.claude' | grep -vE 'orchestra.env|designer.md|settings.json|js-syntax.sh' | grep -q . && exit 1 || exit 0"
@@ -436,12 +439,12 @@ check "c waits for a" grep -q 'waiting: c (after a)' <<< "$out"
 check "sonnet workers" test "$(grep -c ' sonnet  ' "$FAKE/log")" -eq 2
 check "at once" awk 'NR == 1 || $1 < lo { lo = $1 } $1 > hi { hi = $1 } END { exit !(hi - lo < 1) }' "$FAKE/log"
 check "15 turns" grep -q -- '--max-turns 15' "$FAKE/log"
-check "may run Gradle tests" grep -qF 'Bash(./gradlew test:*)' "$FAKE/log"
-check "may run Playwright" grep -qF 'Bash(./gradlew playwright:*)' "$FAKE/log"
+check "may run the test container" grep -qF 'Bash(./docker-test.sh:*)' "$FAKE/log"
+check "may run no Gradle on the host" bash -c "! grep -qF 'Bash(./gradlew' '$FAKE/log'"
 check "may commit" grep -qF 'Bash(git commit:*)' "$FAKE/log"
 check "no Node or Docker commands" bash -c "! grep -oE -- '--allowedTools [^ ]*' '$FAKE/log' | grep -qE 'docker-test|node|run-tests'"
 check "may not push" grep -qF -- '--disallowedTools Bash(git push:*)' "$FAKE/log"
-check "told to test with Gradle" grep -qF 'Test while working with: ./gradlew test --console=plain' "$FAKE/log"
+check "told to test in the container" grep -qF 'Test while working with: ./docker-test.sh (narrow it' "$FAKE/log"
 check "told to commit" grep -qF 'Commit your work before you finish' "$FAKE/log"
 check "results and cost logged" jq -e '.total_cost_usd' "$D/tests/out/swarm/a.json"
 check "swarm logs ignored by git" test -z "$(git -C "$D" status --porcelain)"
@@ -475,12 +478,12 @@ before=$(git -C "$D" rev-parse feature)
 out=$(cd "$D" && MAX_REVIEWS=0 ./review-swarm.sh docs/plans/feature.json a 2>&1)
 check "committed only after the full run passes" test "$(git -C "$D" rev-parse feature)" = "$before"
 check "merge undone without a reset" test ! -e "$D/.git/MERGE_HEAD" -a -z "$(git -C "$D" status --porcelain --untracked-files=no)"
-check "the full run is the project's Gradle run by default" bash -c "cd '$D' && env -u TEST_CMD bash -c 'HERE=\$PWD; . .claude/swarm-lib.sh; [ \"\$TEST_CMD\" = \"./gradlew clean test --console=plain\" ]'"
+check "the full run is the project's Gradle run, in the container, by default" bash -c "cd '$D' && env -u TEST_CMD bash -c 'HERE=\$PWD; . .claude/swarm-lib.sh; [ \"\$TEST_CMD\" = \"./docker-test.sh ./gradlew clean test --console=plain\" ]'"
 
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -1133,6 +1136,111 @@ EOF
   live "at its stop too" test -n "$(sent '.e == "SubagentStop" and .agent_type == "implementer" and (.cwd | test("/\\.claude/worktrees/"))')"
   live "the main session has no agent_type" test -n "$(sent '.e == "PreToolUse" and .agent_type == null')"
   echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
+fi
+
+# ---------- Java's swarm in Docker, an MCP server that opens a page (tests/stories/java-fixes.feature) ----------
+JF=$TMP/jf-java; init --type java "$JF" "Jf Shop" >/dev/null 2>&1
+JFS=$TMP/jf-js; init --type js "$JFS" "Jf Shop" >/dev/null 2>&1
+E=$JF/.claude/orchestra.env
+
+scenario "A Java swarm merges only after the Docker run passes"
+check "the full run" grep -qx 'TEST_CMD="./docker-test.sh ./gradlew clean test --console=plain"' "$E"
+check "the quick run" grep -qx 'QUICK_TEST_CMD="./docker-test.sh"' "$E"
+check "how to narrow it" grep -qF -- "./docker-test.sh --tests '<Class>'" "$E"
+check "and by scenario" grep -qF -- "./docker-test.sh -Dcucumber.filter.name=<regex>" "$E"
+check "a worker runs the container, no host Gradle" grep -qx 'WORKER_BASH="Bash(./docker-test.sh:\*)"' "$E"
+check "docker-test.sh passes a command through" bash -c "grep -q 'CMD=(\"\$@\")' '$JF/docker-test.sh'"
+
+scenario "Without Docker the owner can still swarm on the host"
+for w in 'Where Docker cannot run' '#   TEST_CMD="./gradlew clean test --console=plain" QUICK_TEST_CMD="./gradlew test --console=plain"' '#   WORKER_BASH="Bash(./gradlew test:*),Bash(./gradlew clean test:*)" ./swarm.sh'; do
+  check "settings comment: $w" has "$E" "$w"
+done
+check "CLAUDE.md points there" has "$JF/CLAUDE.md" "Without Docker, give
+  the swarm scripts the host commands that file lists in its comments."
+check "the environment still wins" bash -c "cd '$JF' && TEST_CMD=mine bash -c 'HERE=\$PWD; . .claude/swarm-lib.sh; [ \"\$TEST_CMD\" = mine ]'"
+check "the commented lines are not read as settings" bash -c "cd '$JF' && env -u TEST_CMD -u WORKER_BASH bash -c 'HERE=\$PWD; . .claude/swarm-lib.sh; [ \"\$WORKER_BASH\" = \"Bash(./docker-test.sh:*)\" ]'"
+
+scenario "Worktrees test in Docker at the same time"
+check "the containers use the host's network" grep -q -- '--network=host' "$JF/docker-test.sh"
+check "and the script says why" has "$JF/docker-test.sh" "Timeout waiting to lock journal cache"
+check "CLAUDE.md says so" has "$JF/CLAUDE.md" "use the host's network"
+check "js keeps its network off" grep -q -- '--network=none' "$JFS/docker-test.sh"
+if [ -n "$FULL" ]; then
+  # Two worktrees, one empty Gradle cache, both runs started together: without the host's
+  # network the second stops after a minute, waiting for a lock the first can't be asked for.
+  GC=${XDG_CACHE_HOME:-$HOME/.cache}/kit-test-gradle.$$; mkdir -p "$GC"
+  (cd "$JF" && git add -A && git commit -qm start && git worktree add -q "$JF-two" -b two) >/dev/null 2>&1
+  (cd "$JF" && GRADLE_CACHE=$GC env -u TEST_CMD -u QUICK_TEST_CMD ./docker-test.sh ./gradlew clean test --console=plain > "$TMP/jf-one.log" 2>&1; echo $? > "$TMP/jf-one.rc") &
+  (cd "$JF-two" && GRADLE_CACHE=$GC env -u TEST_CMD -u QUICK_TEST_CMD ./docker-test.sh ./gradlew clean test --console=plain > "$TMP/jf-two.log" 2>&1; echo $? > "$TMP/jf-two.rc") &
+  wait
+  for n in one two; do
+    check "run $n passed" test "$(cat "$TMP/jf-$n.rc")" = 0
+    check "run $n waited for no lock" bash -c "! grep -q 'Timeout waiting to lock' '$TMP/jf-$n.log'"
+    [ "$(cat "$TMP/jf-$n.rc")" = 0 ] || tail -n 15 "$TMP/jf-$n.log"
+  done
+  rm -rf "${GC:?}"
+fi
+
+scenario "Java's MCP server uses Chromium, like js's"
+check "java: headless Chromium" jq -e '.mcpServers.playwright.args == ["@playwright/mcp@0.0.87", "--headless", "--browser", "chromium"]' "$JF/.mcp.json"
+check "the same as js" cmp "$JF/.mcp.json" "$JFS/.mcp.json"
+
+for PTYPE in js java; do
+  D=$TMP/jf-$PTYPE
+  PIN=$(jq -r '.mcpServers.playwright.args[0]' "$D/.mcp.json")
+  CMD="npx $PIN install-browser chrome-for-testing"
+
+  scenario "The project says how to fetch the server's browser, once ($PTYPE)"
+  out=$(init --type "$PTYPE" "$TMP/jf-next-$PTYPE" "Jf Next" 2>&1)
+  check "the steps after init give the command" grep -qF "$CMD" <<< "$out"
+  check "once per machine, about 170 MB" grep -qF "once per machine, about 170 MB" <<< "$out"
+  check "CLAUDE.md gives it" has "$D/CLAUDE.md" "\`$CMD\`"
+  check "CLAUDE.md: once per machine" grep -q 'once per machine (about 170 MB)' "$D/CLAUDE.md"
+  check "the designer's file gives it" has "$D/.claude/agents/designer.md" "$CMD"
+  check "the designer's file: once, 170 MB" has "$D/.claude/agents/designer.md" "once per machine, about 170 MB"
+  check "the settings allow exactly that command" jq -e --arg r "Bash($CMD)" '.permissions.allow | index($r)' "$D/.claude/settings.json"
+  check "and no wider npx" bash -c "! jq -r '.permissions.allow[]' '$D/.claude/settings.json' | grep -E '^Bash\(npx' | grep -vqxF 'Bash($CMD)'"
+
+  scenario "The pinned version is written once per project ($PTYPE)"
+  check "a pinned version in .mcp.json ($PIN)" grep -qE '^@playwright/mcp@[0-9]+\.[0-9]+\.[0-9]+$' <<< "$PIN"
+  for f in CLAUDE.md .claude/agents/designer.md .claude/settings.json; do
+    check "$f names no other version" test "$(grep -oE '@playwright/mcp@[0-9.]+[0-9]' "$D/$f" | sort -u)" = "$PIN"
+  done
+  check "the kit's NEXT names no other version" test "$(grep -oE '@playwright/mcp@[0-9.]+[0-9]' "$KIT/template/$PTYPE/NEXT" | sort -u)" = "$PIN"
+done
+
+scenario "The kit proves the server opens a page"
+check "documented in the script's head" grep -q "have each type's Playwright MCP server open a page" "$KIT/test-kit.sh"
+if [ -z "$FULL" ]; then
+  check "no server started without --full" test ! -e "$TMP/mcp"
+else
+  mkdir -p "$TMP/mcp"
+  # mcp_page <project>: starts the server exactly as the project's .mcp.json says, speaks the
+  # MCP protocol to it on standard input, and prints its answer to "open this page".
+  mcp_page() {
+    local d=$1 cmd; local -a args
+    cmd=$(jq -r '.mcpServers.playwright.command' "$d/.mcp.json")
+    mapfile -t args < <(jq -r '.mcpServers.playwright.args[]' "$d/.mcp.json")
+    { printf '%s\n' \
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"kit-test","version":"0"}}}' \
+        '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"browser_navigate","arguments":{"url":"data:text/html,<title>Kit probe</title><button>Count</button>"}}}'
+      sleep 30; } | (cd "$TMP/mcp" && timeout 90 "$cmd" "${args[@]}" 2>"$TMP/mcp/err.txt") \
+      | jq -c 'select(.id == 2) | {error: (.result.isError // false), text: (.result.content[0].text // .error.message // "")}' | head -n 1
+  }
+  for t in $("$KIT/init.sh" --list-types | cut -d' ' -f1); do
+    d=$TMP/jf-$t; [ -f "$d/.mcp.json" ] || continue
+    pin=$(jq -r '.mcpServers.playwright.args[0]' "$d/.mcp.json")
+    ans=$(mcp_page "$d")
+    if grep -q 'is not installed' <<< "$ans"; then
+      echo "mcp ($t): fetching the server's browser, once (about 170 MB)..."
+      (cd "$TMP/mcp" && npx -y "$pin" install-browser chrome-for-testing >/dev/null 2>&1)
+      ans=$(mcp_page "$d")
+    fi
+    check "$t: the server answered ($(head -c 200 "$TMP/mcp/err.txt" | tr '\n' ' '))" test -n "$ans"
+    check "$t: not with an error ($(jq -r '.text' <<< "$ans" 2>/dev/null | head -c 200 | tr '\n' ' '))" jq -e '.error == false' <<< "$ans"
+    check "$t: with the page it was asked for" grep -qF 'Page Title: Kit probe' <<< "$(jq -r .text <<< "$ans")"
+  done
 fi
 
 if [ -n "$FULL" ]; then

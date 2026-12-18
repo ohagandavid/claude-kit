@@ -5,7 +5,8 @@
 #   ./docker-test.sh --tests '*HomePage*'     options go to ./gradlew test
 #   ./docker-test.sh -DtestUser="Kim Lee"     ... including the test user
 #   ./docker-test.sh ./gradlew run            or any other command in the container
-# Mounts only this worktree, so several worktrees can test at once, and a Gradle cache kept
+# Mounts only this worktree, so several worktrees can test at once (on the host's network,
+# see below), and a Gradle cache kept
 # for the container runs (~/.cache/__project__-gradle, or GRADLE_CACHE=<dir>), so the
 # dependencies and the Java 21 toolchain download once. Results land in build/, owned by you.
 set -eu
@@ -21,7 +22,11 @@ CACHE=${GRADLE_CACHE:-$HOME/.cache/__project__-gradle}; mkdir -p "$CACHE"
 CMD=(./gradlew test --console=plain "$@"); [ $# -gt 0 ] && [[ $1 != -* ]] && CMD=("$@")
 TTY=; [ -t 1 ] && TTY=-t
 # --no-daemon: the container goes when the run ends, so a daemon would only cost memory.
-exec docker run --rm --init $TTY --ipc=host --user "$(id -u):$(id -g)" \
+# --network=host: runs in several worktrees share the Gradle cache, and Gradle hands a cache
+# lock from one process to the next by a message on the loopback network. Containers with
+# networks of their own can't hear each other, and the second run stops after a minute with
+# "Timeout waiting to lock journal cache".
+exec docker run --rm --init $TTY --ipc=host --network=host --user "$(id -u):$(id -g)" \
   -e HOME=/tmp -e GRADLE_USER_HOME=/gradle -e GRADLE_OPTS=-Dorg.gradle.daemon=false \
   -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
   -v "$PWD:/work" -v "$CACHE:/gradle" -w /work "$IMAGE" "${CMD[@]}"

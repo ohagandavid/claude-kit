@@ -57,6 +57,11 @@ objects), or the swarm scripts (3), `test-runner` (3, 4, 6), `reviewer` before e
   this worktree; options go to `./gradlew test`, and any other command runs in the
   container (`./docker-test.sh ./gradlew run`). It is the full run before handing back.
   Without Docker (cloud sessions), use `./gradlew test` on the host and say that you did.
+- **The swarm tests in Docker too**: `.claude/orchestra.env` makes `./docker-test.sh` the
+  workers' test command and the run before each merge. Several worktrees can run it at
+  once: the containers share one Gradle cache and use the host's network, which Gradle
+  needs to hand the cache's locks from one container to the next. Without Docker, give
+  the swarm scripts the host commands that file lists in its comments.
 - Narrow while working: `./gradlew test -Dcucumber.filter.name="greets"` for one
   scenario, `./gradlew test --tests '*HomePageTest'` for one JUnit class. Exit code 0 =
   all passed.
@@ -69,6 +74,10 @@ objects), or the swarm scripts (3), `test-runner` (3, 4, 6), `reviewer` before e
 - **The test user.** Tests never name a user in code: they take it from
   `TestUser.name()`, which reads `-DtestUser` (`./gradlew test -DtestUser="Kim Lee"`;
   the default is Ada Okafor).
+- **Looking at the live page.** Playwright's MCP server (`.mcp.json`, headless Chromium)
+  opens a page and reads it between test runs. It needs its own browser build, fetched
+  once per machine (about 170 MB): `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing`.
+  If the server says the browser is not installed, run that; the settings allow it.
 - New feature → new story in `tests/stories/*.feature` (see `tests/README.md`), with step
   definitions in `src/test/java/__pkgpath__/steps/`.
 - A new library goes in `build.gradle.kts` (Maven Central). When Playwright's version
