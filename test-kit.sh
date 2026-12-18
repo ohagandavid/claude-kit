@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Tests the kit itself: plays tests/stories/*.feature against init.sh and the swarm scripts,
 # in temporary folders, with a stand-in for Claude Code (no model is called, nothing costs).
-#   ./test-kit.sh             the kit's scenarios (a minute or two: one real Gradle run, for the
-#                             Java type's traces; the first one downloads Gradle and the libraries)
-#   ./test-kit.sh --no-gradle the same without that Gradle run (a few seconds)
+#   ./test-kit.sh             the kit's scenarios (a few minutes: real Gradle runs, for the Java
+#                             type's traces, compile check and coverage; the first one downloads
+#                             Gradle and the libraries)
+#   ./test-kit.sh --no-gradle the same without those Gradle runs (a few seconds)
 #   ./test-kit.sh --full      also make a project of each type and run its full Docker test run,
 #                             run two Java worktrees' Docker tests at once from an empty Gradle
 #                             cache, and have each type's Playwright MCP server open a page
@@ -483,7 +484,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -520,7 +521,7 @@ EOF
   (cd "$T" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test --console=plain > "$TMP/traced.log" 2>&1); rc=$?
   check "the run fails" test $rc -ne 0
   check "the failing scenario is named" grep -q 'A count that never comes FAILED' "$TMP/traced.log"
-  check "the passing ones ran" test "$(grep -ho '<testcase ' "$T"/build/test-results/test/*.xml | wc -l)" -eq 11
+  check "the passing ones ran" test "$(grep -ho '<testcase ' "$T"/build/test-results/test/*.xml | wc -l)" -eq 19
   check "its trace is saved" unzip -l "$T/build/traces/a-count-that-never-comes.zip"
   check "the run says where" grep -qx 'trace: build/traces/a-count-that-never-comes.zip' "$TMP/traced.log"
   check "passing scenarios leave no trace" test "$(ls "$T/build/traces")" = a-count-that-never-comes.zip
@@ -1491,9 +1492,9 @@ check "the steps name no folder either" bash -c "! grep -qE 'js/(app|gui)' '$PJ/
 scenario "A part runs on its own"
 check "harness.bare()" grep -q '^function bare(folders' "$PJ/tests/harness.js"
 check "exported" grep -q 'module.exports = { load, bare,' "$PJ/tests/harness.js"
-check "a unit test loads js/app alone" has "$PJ/tests/unit/app.test.js" "bare(['app'])"
+check "a unit test loads js/app alone" has "$PJ/tests/unit/rules-counter.test.js" "rules('app')"
 check "the story plays it" has "$F" "with no page at all"
-check "the map says how" has "$M" "const g = bare(['app']);"
+check "the map says how" has "$M" "const g = part('app');"
 
 scenario "The check comes with the project"
 check "tests/layout.js reads with acorn" grep -q "require('acorn')" "$PJ/tests/layout.js"
@@ -1641,6 +1642,219 @@ else
   done
 fi
 
+# ---------- Unit tests and 100% coverage (tests/stories/unit-tests.feature) ----------
+UJ=$TMP/unit-js; init --type js "$UJ" "Unit Shop" >/dev/null 2>&1
+UV=$TMP/unit-java; init --type java "$UV" "Unit Shop" >/dev/null 2>&1
+flat() { tr '\n' ' ' < "$1" | tr -s ' '; } # a file as one line, so words that wrap are still found
+says() { grep -qF -- "$2" <<< "$(flat "$1")"; }
+for row in "js|$UJ|with \`part('<folder>')\` and no page|gui-<subject>.test.js|tests/out/coverage.txt|## Adding a unit test" "java|$UV|plain JUnit test with no browser and no server|but the web layer|build/reports/jacoco/test/html/index.html|## Unit tests"; do
+  IFS='|' read -r t d alone only report how <<< "$row"
+  scenario "CLAUDE.md says every change comes with its unit tests ($t)"
+  C=$d/CLAUDE.md
+  check "the section" grep -qx '## Unit tests: no code without them' "$C"
+  check "before the request workflow" test "$(grep -n '^## Unit tests' "$C" | cut -d: -f1)" -lt "$(grep -n '^## 0. The request workflow' "$C" | cut -d: -f1)"
+  check "step 3 points at it" says "$C" 'Write the unit tests with the code ("Unit tests", below): a change without them is not done.'
+  check "code is not done without them" says "$C" '**Code is not done until it has unit tests.**'
+  check "written with the code" says "$C" 'written with the code, in the same commit'
+  check "a rule with a number: a test named for it" says "$C" '**A rule with a number in it** (how many, how much, how long) gets a test of its own'
+  check "one number, one test" says "$C" 'Check each number in one test only'
+  check "a unit test loads only its part" says "$C" "$alone"
+  check "and what may use the page" says "$C" "$only"
+  check "a full run fails below 100%" says "$C" '**A full run fails below 100% coverage.**'
+  check "where to read what never ran" says "$C" "$report"
+  check "the answer to a gap" says "$C" 'The answer to a gap is a test, or deleting code nothing needs.'
+  check "never lowered without the owner" grep -qE '^- \*\*Never lower the 100%, and never leave (code|a class) out of the measure\*\*, without the owner' "$C"
+  check "stop and ask" says "$C" 'truly cannot be run by a test, stop and ask'
+  check "tests/README.md says how" grep -qx "$how" "$d/tests/README.md"
+  check "with an example" bash -c "sed -n '/^$how\$/,\$p' '$d/tests/README.md' | grep -q '^\`\`\`j'"
+  check "the old sections keep their numbers" grep -qx '## 2. .*' "$C"
+  check "no placeholder left" bash -c "! grep -qE '__(PROJECT|project|package|pkgpath)__' '$C' '$d/tests/README.md'"
+done
+
+scenario "The agents hold the rule"
+for d in "$UJ" "$UV"; do
+  A=$d/.claude/agents n=$(basename "$d")
+  check "planner: unit tests belong to the task ($n)" says "$A/planner.md" '**Unit tests belong to the task that owns the code.**'
+  check "planner: in its owns ($n)" says "$A/planner.md" 'also owns the unit test files for it'
+  check "implementer: with the code ($n)" says "$A/implementer.md" '**Write the unit tests with the code**'
+  check "implementer: not done untested ($n)" says "$A/implementer.md" 'You are not done while a function or rule of yours has no unit test.'
+  check "implementer: never lowers the bar ($n)" says "$A/implementer.md" 'Never lower the 100% or leave code out of the measure.'
+  check "reviewer: an untested function ($n)" says "$A/reviewer.md" 'reject a new or changed function that no unit test in the diff calls'
+  check "reviewer: a rule's test not named for it ($n)" says "$A/reviewer.md" 'whose test is not named for the rule with that number'
+  check "reviewer: a lowered bar ($n)" says "$A/reviewer.md" 'lowers the 100% coverage or leaves code out of its measure'
+  check "test-runner: the coverage line ($n)" says "$A/test-runner.md" "with the run's \`Coverage:\` line"
+  check "test-runner: what never ran ($n)" says "$A/test-runner.md" 'the lines under it that name what never ran'
+  check "the orchestra's page ($n)" says "$d/.claude/orchestra.md" 'the full run, which includes the coverage (it fails below 100%)'
+  check "the orchestra's rule ($n)" says "$d/.claude/orchestra.md" '**No code without its unit tests.**'
+  check "/ship-it ($n)" says "$d/.claude/skills/ship-it/SKILL.md" 'must exit 0, its coverage included'
+done
+check "java's own checklist" says "$UV/CLAUDE.md" 'a new or changed method that no unit test in the diff calls'
+check "java's checklist: no exclusions" says "$UV/CLAUDE.md" 'a JaCoCo exclusion, a lower bar in `build.gradle.kts`'
+
+scenario "A test asks for a part of the app by name"
+H=$UJ/tests/harness.js
+check "harness.part()" grep -q '^function part(name, opts)' "$H"
+check "exported" grep -q 'module.exports = { load, bare, part,' "$H"
+check "it follows the map's rows" grep -qF "require('./layout').map()" "$H"
+check "a missing part is refused, with the parts there are" grep -qF 'The app has no part "${name}". Its parts are ${FOLDERS.join' "$H"
+check "a part that needs the page is refused" grep -qF 'needs the page' "$H"
+check "the story asks for it" has "$UJ/tests/stories/one-part-at-a-time.feature" 'When a test asks the harness for the part "app"'
+check "its steps" test -f "$UJ/tests/stories/steps/unit-parts.js"
+
+scenario "Only the unit tests of the GUI and of the harness load the whole page"
+check "the rules, a part at a time" grep -qF "const rule = rules('app');" "$UJ/tests/unit/rules-counter.test.js"
+check "which never loads the page" bash -c "! grep -q 'load()' '$UJ/tests/unit/rules-counter.test.js'"
+check "the page, in a gui- file" grep -qF 'const g = load();' "$UJ/tests/unit/gui-counter.test.js"
+check "the old mixed file is gone" test ! -e "$UJ/tests/unit/app.test.js"
+check "the story holds every file to it" has "$UJ/tests/stories/one-part-at-a-time.feature" 'Then a file of unit tests loads the whole page only when its name begins with "gui-", or it is harness.test.js'
+check "the steps read the tests without running them" grep -qF 'layout.loads(' "$UJ/tests/stories/steps/unit-parts.js"
+check "tests/layout.js can" grep -q '^function loads(file)' "$UJ/tests/layout.js"
+
+scenario "Each rule has a test named for it"
+R=$UJ/tests/stories/rules-one-at-a-time.feature
+for rule in 'One thing is counted as 1 time, and any other number as times: 0 times, 2 times' 'There is one bead more than the count, and the beads start again after 12 to a row'; do
+  check "the story lists: $rule" grep -qF "| $rule |" "$R"
+  check "a test of exactly that name" grep -qF "rule('$rule'," "$UJ/tests/unit/rules-counter.test.js"
+done
+check "as many tests as rules" test "$(grep -c "^rule('" "$UJ/tests/unit/rules-counter.test.js")" -eq "$(sed -n '/each of these rules/,/^$/p' "$R" | grep -c '^ *| ')"
+check "an unlisted test fails it" grep -qF 'that the story does not list' "$UJ/tests/stories/steps/rule-tests.js"
+check "every rules file has its scenario" has "$R" 'Then every file tests/unit/rules-*.test.js is run by a scenario of this story'
+check "a wrong number fails one test" has "$R" 'Then exactly one test fails: the one for the rule that begins "<rule>"'
+check "three numbers are tried" test "$(grep -c 'rules-counter.test.js *|' "$R")" -eq 3
+check "on a copy, the files untouched" grep -qF 'process.env.RULES_EDIT' "$UJ/tests/rules.js"
+
+scenario "A full run measures coverage"
+RT=$UJ/run-tests.sh
+check "tests/coverage.js" test -f "$UJ/tests/coverage.js"
+check "Node's own record" grep -qF 'NODE_V8_COVERAGE="$RAW/$stage"' "$RT"
+check "a folder for the unit tests, one for the stories" bash -c "grep -qF 'measured unit node --test' '$RT' && grep -qF 'measured stories \"\$CUKE\"' '$RT'"
+check "the line" grep -qF "of the app's code ran (" "$UJ/tests/coverage.js"
+check "coverage.txt and coverage.json" bash -c "grep -qF \"'coverage.txt'\" '$UJ/tests/coverage.js' && grep -qF \"'coverage.json'\" '$UJ/tests/coverage.js'"
+check "comments and blank space are not code" grep -qF 'onComment: (block, text, start, end) => code.fill(0, start, end)' "$UJ/tests/coverage.js"
+check "read with acorn" grep -qF "require('acorn')" "$UJ/tests/coverage.js"
+check "package.json gains nothing" test "$(jq -c '.devDependencies | keys' "$UJ/package.json")" = '["@cucumber/cucumber","acorn","acorn-walk","jsdom","pixelmatch","playwright","pngjs"]'
+check "every run stages the screens in jsdom" grep -qF "args=(--profile stories --tags 'not @wip')" "$RT"
+check "a run a story starts keeps its own record" grep -qx 'unset NODE_V8_COVERAGE' "$RT"
+check "the story" test -f "$UJ/tests/stories/coverage.feature"
+check "its made-up app" test -f "$UJ/tests/fixtures/coverage/js/hold/crates.js"
+
+scenario "The placeholder app starts at 100%"
+check "a run of every test holds the 100%" grep -qF 'hold=(--hold); [ $NARROW = 1 ] && hold=(--narrowed)' "$RT"
+check "a failed hold fails the run" grep -qF '|| FAILS+=("coverage below 100%' "$RT"
+check "the bar is 100, and not an option" bash -c "grep -qx 'const MIN = 100;' '$UJ/tests/coverage.js' && ! grep -qE 'COVERAGE_MIN|--min' '$UJ/tests/coverage.js' '$RT'"
+check "the unit tests alone, for the rules" grep -qF "require('./layout').map().filter(r => !r.page)" "$UJ/tests/coverage.js"
+
+scenario "Narrowed runs measure only when asked, and never fail on the share"
+check "--coverage, --no-coverage and --plan" grep -qF -- '--coverage) COVER=1 ;; --no-coverage) COVER=0 ;; --plan) PLAN=1 ;;' "$RT"
+if command -v node >/dev/null; then
+  plan() { (cd "$UJ" && env -u UNIT_TESTS ./run-tests.sh "$@" --plan); }
+  check "a full run measures" test "$(plan)" = 'Stages: syntax, unit tests, stories, screens (firefox), coverage'
+  check "--quick does not" test "$(plan --quick)" = 'Stages: syntax, unit tests, stories'
+  check "--quick --coverage does" test "$(plan --quick --coverage)" = 'Stages: syntax, unit tests, stories, coverage'
+  check "--story does not" test "$(plan --story Counting)" = 'Stages: syntax, stories'
+  check "--story --coverage is narrowed" test "$(plan --story Counting --coverage)" = 'Stages: syntax, stories, coverage (narrowed)'
+  check "UNIT_TESTS --coverage is narrowed" test "$(cd "$UJ" && UNIT_TESTS=tests/unit/harness.test.js ./run-tests.sh --quick --coverage --plan)" = 'Stages: syntax, unit tests, stories, coverage (narrowed)'
+  check "--no-coverage drops it" test "$(plan --no-coverage)" = 'Stages: syntax, unit tests, stories, screens (firefox)'
+  check "--shots never measures" test "$(plan --shots --coverage)" = 'Stages: screens (firefox)'
+else
+  echo "skip: no node on this machine to ask run-tests.sh for its plan"
+fi
+
+scenario "A Java run measures coverage with JaCoCo"
+G=$UV/build.gradle.kts
+check "Gradle's own plugin" grep -qx '    jacoco' "$G"
+check "its version pinned" bash -c "grep -qE '^val jacocoVersion = \"[0-9.]+\"\$' '$G' && grep -qx '    toolVersion = jacocoVersion' '$G'"
+check "after every test run" grep -qF 'finalizedBy("traces", "coverage")' "$G"
+check "the line" grep -qF 'println("Coverage: $lines% of lines, $branches% of branches' "$G"
+check "the report, line by line" grep -qF 'build/reports/jacoco/test/html/index.html' "$G"
+check "docker-test.sh needs nothing more" grep -qF 'CMD=(./gradlew test --console=plain "$@")' "$UV/docker-test.sh"
+
+scenario "Every Java class has its test class, and rules are tested without a browser"
+L=$UV/src/test/java/unit/shop/LayoutTest.java
+for w in everyClassHasItsTestClass onlyTheWebLayersTestsUseABrowserOrTheRunningApp; do check "LayoutTest: $w" has "$L" "void $w()"; done
+check "the map says which packages serve the web" grep -qE '^\| `unit\.shop` +\| .{15,}\| nothing +\| yes +\|' "$UV/src/main/java/unit/shop/README.md"
+check "the map's rule" says "$UV/src/main/java/unit/shop/README.md" '**Every class has its test class**'
+AT=$UV/src/test/java/unit/shop/AppTest.java
+for w in servesThePageAsHtml aHeadRequestGetsTheHeadersAndNoBody anyOtherMethodIsNotAllowed anUnknownPathIsNotFound refusesToClimbOutOfThePublicFolder thePortIsTheFirstArgumentThenThePortVariableThen8080 runStartsTheServerAndSaysWhereItIs mainStartsOnThePortItIsGiven; do check "AppTest: $w" has "$AT" "void $w()"; done
+check "the port choice can be called" grep -qF 'static String port(String[] args, Map<String, String> env)' "$UV/src/main/java/unit/shop/App.java"
+
+scenario "The Java placeholder starts at 100%"
+JAVA21=; java -version 2>&1 | grep -qE 'version "(2[1-9]|[3-9][0-9])' && JAVA21=1
+if [ -z "$GRADLE" ] || [ -z "$JAVA21" ]; then
+  echo "skip: no real Gradle run (--no-gradle, or no Java 21)"
+else
+  (cd "$UV" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test --console=plain > "$TMP/unit-java.log" 2>&1); rc=$?
+  check "the run passes" test $rc -eq 0
+  check "every line and every branch ran" grep -qx 'Coverage: 100% of lines, 100% of branches (line by line: build/reports/jacoco/test/html/index.html)' "$TMP/unit-java.log"
+  check "the report is there" test -f "$UV/build/reports/jacoco/test/html/index.html"
+  check "App is measured" grep -q '<class name="unit/shop/App"' "$UV/build/reports/jacoco/test/jacocoTestReport.xml"
+  check "main() and the choice of port ran" bash -c "grep -o '<method name=\"\\(main\\|port\\|run\\)\"[^>]*>\\(<counter[^>]*>\\)*' '$UV/build/reports/jacoco/test/jacocoTestReport.xml' | grep -c 'type=\"LINE\" missed=\"0\"' | grep -qx 3"
+  check "the stories count too" grep -q 'feature' <<< "$(ls "$UV/build/test-results/test")"
+  [ $rc -eq 0 ] || tail -n 30 "$TMP/unit-java.log"
+  if command -v node >/dev/null; then
+    (cd "$UV" && node docs/make-design-doc.js >/dev/null 2>&1)
+    check "the design document gives it" grep -qF '100% of lines and 100% of branches' "$UV/docs/Unit-Shop-design.fodt"
+  fi
+fi
+
+scenario "Code no test ran fails a Java run, by name"
+if [ -z "$GRADLE" ] || [ -z "$JAVA21" ]; then
+  echo "skip: no real Gradle run (--no-gradle, or no Java 21)"
+else
+  A=$UV/src/main/java/unit/shop/App.java
+  # a method no test calls, and an "if" of which the tests take only one side
+  sed -i 's|^    private App() {}|    private App() {}\n\n    static String unused() {\n        return "never";\n    }|' "$A"
+  sed -i 's|^        String method = exchange.getRequestMethod();|        String method = exchange.getRequestMethod();\n        if (method.equals("TRACE")) method = "GET";|' "$A"
+  (cd "$UV" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test --console=plain > "$TMP/unit-java-gap.log" 2>&1); rc=$?
+  check "the run fails" test $rc -ne 0
+  check "though every test passed" bash -c "! grep -q ' FAILED$' <<< \"\$(grep -v '^> Task :coverage FAILED' '$TMP/unit-java-gap.log')\""
+  check "the line says how much ran" grep -qE '^Coverage: 9[0-9]% of lines, 9[0-9]% of branches ' "$TMP/unit-java-gap.log"
+  check "the method's lines, by file" grep -qE '^  src/main/java/unit/shop/App.java: lines never run: [0-9]+$' "$TMP/unit-java-gap.log"
+  check "the branch never taken" grep -qE '^  src/main/java/unit/shop/App.java: line [0-9]+: 1 of 2 branches never taken$' "$TMP/unit-java-gap.log"
+  check "below 100%, and the report's path" grep -qF 'Coverage is below 100%: add a test for what never ran, or delete code nothing needs. Line by line: build/reports/jacoco/test/html/index.html' "$TMP/unit-java-gap.log"
+  [ $rc -ne 0 ] || tail -n 30 "$TMP/unit-java-gap.log"
+  if [ -f "$TMP/traced.log" ]; then
+    check "a class with no test class" grep -qF 'Thing has no unit test: ThingTest is missing (src/test/java/traced/app/extra/ThingTest.java)' "$TMP/traced.log"
+    check "and a failed run reports no coverage" bash -c "! grep -q '^Coverage:' '$TMP/traced.log'"
+  fi
+fi
+
+scenario "A narrowed Java run does not fail on the share"
+check "--tests and Cucumber's filter are narrowed" bash -c "grep -qF 'val narrowed = cucumberFilter.isPresent ||' '$G' && grep -qF 'it == \"--tests\" || it.startsWith(\"--tests=\")' '$G'"
+check "neither reported nor held" test "$(grep -c 'onlyIf { !narrowed }' "$G")" -eq 2
+if [ -z "$GRADLE" ] || [ -z "$JAVA21" ]; then
+  echo "skip: no real Gradle run (--no-gradle, or no Java 21)"
+else
+  # the project still has the gap of the scenario above
+  (cd "$UV" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test --tests '*AppTest' --console=plain > "$TMP/unit-java-narrow.log" 2>&1); rc=$?
+  check "one class passes, gap or no gap" test $rc -eq 0
+  check "the 100% is not checked" grep -qx '> Task :coverage SKIPPED' "$TMP/unit-java-narrow.log"
+  (cd "$UV" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test -Dcucumber.filter.name=plural --console=plain > "$TMP/unit-java-filter.log" 2>&1); rc=$?
+  check "nor with Cucumber's filter" bash -c "test $rc -eq 0 && grep -qx '> Task :coverage SKIPPED' '$TMP/unit-java-filter.log'"
+  git -C "$UV" checkout -q -- . 2>/dev/null || true
+fi
+
+scenario "The design document gives the coverage"
+for d in "$UJ" "$UV"; do
+  n=$(basename "$d")
+  check "a section ($n)" grep -qx '### Unit tests and coverage' "$d/docs/design.md"
+  check "with the last full run's share ($n)" bash -c "sed -n '/^### Unit tests and coverage/,/^>/p' '$d/docs/design.md' | grep -qF '{{coverage}}'"
+  check "the builder fills it in ($n)" grep -qx '  coverage,' "$d/docs/make-design-doc.js"
+  check "CLAUDE.md names the placeholder ($n)" grep -qF '`{{coverage}}`' "$d/CLAUDE.md"
+done
+check "js: from the run's own numbers" grep -qF "tests/out/coverage.json" "$UJ/docs/make-design-doc.js"
+check "java: from JaCoCo's report" grep -qF "build/reports/jacoco/test/jacocoTestReport.xml" "$UV/docs/make-design-doc.js"
+
+scenario "The kit's own documents are in step"
+for f in README.md docs/design.md; do
+  check "$f: new projects unit-test their code" says "$KIT/$f" 'unit test'
+  check "$f: 100% coverage" says "$KIT/$f" '100% coverage'
+  check "$f: lifted from Lightlag" grep -qiE "lifted from Lightlag|Lightlag's (own )?(unit|coverage|way)" "$KIT/$f"
+  check "$f: the Java equivalent" says "$KIT/$f" 'JaCoCo'
+done
+check "/add-project-type" says "$KIT/.claude/skills/add-project-type/SKILL.md" 'a coverage tool whose measure a full run holds at 100%'
+check "the design document is rebuilt" test "$KIT/docs/Claude-Starter-Kit-design.odt" -nt "$KIT/tests/stories/unit-tests.feature"
+
 if [ -n "$FULL" ]; then
   for t in $("$KIT/init.sh" --list-types | cut -d' ' -f1); do
     scenario "A fresh $t project passes its full test run"
@@ -1675,6 +1889,46 @@ else
   check "and the test run itself fails" test $rc -ne 0
   check "naming the story" grep -q 'A place for everything' "$TMP/plan-break.log"
   check "with the same words" grep -qF 'uses a name from js/gui, loaded after it' "$TMP/plan-break.log"
+  git -C "$PJ" checkout -q -- .
+fi
+
+for name in "The placeholder app starts at 100%" "Code no test ran fails a js run, by name"; do
+  scenario "$name"
+  [ -n "$FULL" ] || echo "skip: a js project's coverage needs its test image (--full)"
+done
+if [ -n "$FULL" ]; then
+  PJ=$TMP/full-js
+  cov() { (cd "$PJ" && BASELINES=$TMP/baselines-js ./docker-test.sh "$@" 2>&1); }
+  scenario "The placeholder app starts at 100%"
+  check "the full run's last stage" grep -qx "Coverage: 100% of the app's code ran (app 100, gui 100, main.js 100); 0 functions never ran (every script: tests/out/coverage.txt)" "$TMP/full-js.log"
+  check "the unit tests alone ran all of js/app" jq -e '.folders[] | select(.name == "app") | .by.unit == 100' "$PJ/tests/out/coverage.json"
+  check "all the tests together ran every script" jq -e '.narrowed == false and .app.share == 100 and ([.scripts[] | .share == 100 and .never == [] and .lines == []] | all) and ([.scripts[].file] == ["js/app/counter.js","js/gui/page.js","js/main.js"])' "$PJ/tests/out/coverage.json"
+  check "coverage.txt lists every script" test "$(grep -c '^js/.*  100%$' "$PJ/tests/out/coverage.txt")" -eq 3
+  check "for the unit tests alone and for all the tests" grep -q '^Folder  *All tests  *Unit tests alone  *Stories alone' "$PJ/tests/out/coverage.txt"
+  check "the java project's full run too" grep -qx 'Coverage: 100% of lines, 100% of branches (line by line: build/reports/jacoco/test/html/index.html)' "$TMP/full-java.log"
+  if (cd "$PJ" && BASELINES=$TMP/baselines-js ./docker-test.sh node docs/make-design-doc.js >/dev/null 2>&1); then
+    check "the design document gives it" grep -qF 'The last full run measured 100%.' "$PJ/docs/Full-js-design.fodt"
+  else bad "the design document did not build"; fi
+
+  scenario "Code no test ran fails a js run, by name"
+  # a function nothing calls, a branch only a story reaches (the phone screen counts to 5), and
+  # a function of the GUI nothing reaches
+  echo 'function reset() { APP.count = 0; }' >> "$PJ/js/app/counter.js"
+  sed -i 's/^function status() { return/function status() {\n  if (APP.count === 5) return "Counted 5 times.";\n  return/' "$PJ/js/app/counter.js"
+  echo 'function hide() { document.title = ""; }' >> "$PJ/js/gui/page.js"
+  out=$(cov --quick --coverage); rc=$?
+  check "the run fails" test $rc -ne 0
+  check "though every test passed" bash -c "grep -q '^Unit tests: [0-9]* passed, 0 failed' <<< \"\$1\" && grep -qE '^Stories: [0-9]+ passed \\(' <<< \"\$1\"" _ "$out"
+  check "the function no test calls, with its line" grep -qE '^  js/app/counter\.js: reset \(line [0-9]+\) never ran$' <<< "$out"
+  check "coverage is below 100%" grep -qF 'Coverage is below 100%: add a test for what never ran, or delete code nothing needs.' <<< "$out"
+  check "the branch only a story reaches, by its line" grep -qE '^  js/app/counter\.js: the unit tests alone did not run lines [0-9, -]+$' <<< "$out"
+  check "the unit tests alone are short of js/app" grep -qF 'The unit tests alone ran less than 100% of js/app, the rules' <<< "$out"
+  check "the GUI's function, with its line" grep -qE '^  js/gui/page\.js: hide \(line [0-9]+\) never ran$' <<< "$out"
+  check "the run's own list of failures" grep -qF 'coverage below 100% (what never ran: tests/out/coverage.txt)' <<< "$out"
+  [ $rc -ne 0 ] || tail -n 20 <<< "$out"
+  scenario "Narrowed runs measure only when asked, and never fail on the share"
+  out=$(cov --story 'One click' --coverage); rc=$?
+  check "a narrowed run reports, gap or no gap ($(tail -n 3 <<< "$out" | head -n 1))" bash -c "test $rc -eq 0 && grep -q '^Coverage of this narrowed run: ' <<< \"\$1\"" _ "$out"
   git -C "$PJ" checkout -q -- .
 fi
 

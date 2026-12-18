@@ -49,6 +49,10 @@ Rules for the graph:
 - Keep `reads` to the two to five files a task truly needs. Workers see nothing else.
 - Prefer three to six tasks. A request small enough for one task gets one task.
 - Story steps and screens belong to the task that makes them pass.
+- **Unit tests belong to the task that owns the code.** Every task that owns code also owns
+  the unit test files for it (CLAUDE.md, "Unit tests"), named in its `owns`, and its prompt
+  says which functions and which rules with numbers they must cover. Each rule with a number
+  is in the contract as a plain sentence holding the number: that sentence is its test's name.
 
 Finish with a short summary for the main session: the tasks, which can run together, and
 any risk the owner should hear about.

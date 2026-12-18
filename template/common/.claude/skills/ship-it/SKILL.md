@@ -9,7 +9,9 @@ Run this when the story for the current branch is approved and implemented. Hand
 runs to the `test-runner` subagent, a last look at the whole branch to `reviewer`, and the
 design doc (step 2) to `doc-writer`; the main session merges and reports.
 
-1. **Full run** on the task branch: `./docker-test.sh` must exit 0. If Docker can't
+1. **Full run** on the task branch: `./docker-test.sh` must exit 0, its coverage included:
+   the run fails below 100%, and the answer is a unit test for what never ran (CLAUDE.md,
+   "Unit tests"), never a lower bar. If Docker can't
    build here, use the host fallback in `CLAUDE.md` section 2 and say so. Fix failures,
    re-running only what failed, then the full run once more. For screens the run reports
    as changed, open only `tests/out/diffs/<name>.png` (Chromium's, in `tests/out/chromium/diffs/`,
@@ -25,6 +27,6 @@ design doc (step 2) to `doc-writer`; the main session merges and reports.
    passes.
 5. **Publish the artifact**: republish the app's existing artifact (link in project
    memory) from the merged `main`, leaving out the files listed in `CLAUDE.md` section 5.
-6. **Report** to the owner: what changed, the test counts, the artifact link and the
+6. **Report** to the owner: what changed, the test counts and the coverage line, the artifact link and the
    design doc. Ask whether to push. **Do not push** until they say so; when they do,
    `git push origin main` and note the pushed commit in project memory.

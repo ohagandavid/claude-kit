@@ -21,6 +21,35 @@ the same kind of result. The main session conducts it with a team of subagents
 - The JUnit test `LayoutTest` fails any run that breaks the plan (`./gradlew test --tests
   '*LayoutTest'` runs it alone).
 
+## Unit tests: no code without them
+
+- **Code is not done until it has unit tests.** Every class has a test class of its name
+  with `Test` (`App` has `AppTest`), in the same package under `src/test/java`, and every
+  method you add or change gets a JUnit 5 test there, written with the code, in the same
+  commit. A story passing is not enough: stories say what a user sees, unit tests hold each
+  method and each number. `LayoutTest` fails a run with a class that has no test class.
+- **A rule with a number in it** (how many, how much, how long) gets a test of its own,
+  named for the rule so that the name holds the number (`thePortIsTheFirstArgumentThenThePortVariableThen8080`,
+  or `@DisplayName` with the rule as a plain sentence). Check each number in one test only.
+- **A unit test is a plain JUnit test with no browser and no server**, for every package
+  but the web layer: no Playwright, no page objects, no `TestApp`. The map
+  (`src/main/java/__pkgpath__/README.md`) says which packages serve the web; `LayoutTest`
+  fails a test of any other package that reaches for them. Rules go in a package a plain
+  test can call, not in a handler.
+- **A full run fails below 100% coverage.** `./gradlew test` (and `./docker-test.sh`) ends
+  with `Coverage: 100% of lines, 100% of branches`: JaCoCo measures every class under
+  `src/main/java`, over the JUnit tests and the stories together, and below 100% of lines or
+  of branches the `coverage` task fails, naming each file's lines that never ran and the
+  branches never taken. `build/reports/jacoco/test/html/index.html` shows every class line
+  by line. The answer to a gap is a test, or deleting code nothing needs. A narrowed run
+  (`--tests`, `-Dcucumber.filter.name`) ran only some tests, so it is not measured.
+- **Never lower the 100%, and never leave a class out of the measure**, without the owner's
+  OK: not in `build.gradle.kts`, not with a JaCoCo exclusion or an annotation that hides
+  code from it. If some code truly cannot be run by a test, stop and ask.
+- The page's own script (`src/main/resources/public/app.js`) runs in the browser, where
+  JaCoCo does not measure; the stories play every path of it.
+- `tests/README.md`, "Unit tests", has the how, with an example.
+
 ## 0. The request workflow
 
 1. **Branch.** Every request gets its own branch from `main` (and, locally, its own
@@ -32,7 +61,8 @@ the same kind of result. The main session conducts it with a team of subagents
    The `/story-first` skill does this.
 3. **Implement** until the story and everything else passes: `./gradlew test
    -Dcucumber.filter.name="<regex>"` (one story) or `./gradlew test --tests '<Class>'` (one
-   JUnit class) while working, `./gradlew test` after each change.
+   JUnit class) while working, `./gradlew test` after each change. Write the unit tests
+   with the code ("Unit tests", below): a change without them is not done.
 4. **Full run.** `./docker-test.sh` (no options) must exit 0 before you hand anything back.
 5. **Design doc.** Regenerate it (section 4) so it matches the build; the owner prefers
    OpenDocument (`.odt`) over Word or PDF.
@@ -62,7 +92,8 @@ objects), or the swarm scripts (3), `test-runner` (3, 4, 6), `reviewer` before e
 ## 2. Build and test with Gradle
 
 - `./gradlew test` runs everything: the stories in `tests/stories/*.feature` (Cucumber-JVM,
-  through `RunStoriesTest`) and the JUnit 5 tests in `src/test/java/`. The tests start the
+  through `RunStoriesTest`) and the JUnit 5 tests in `src/test/java/`, then the coverage
+  ("Unit tests", above). The tests start the
   app themselves on a free port (`TestApp`) and drive one headless Chromium (`Browsers`).
 - `./docker-test.sh` runs the same inside Playwright's Java image
   (`mcr.microsoft.com/playwright/java`, the version in `build.gradle.kts`), mounting only
@@ -99,7 +130,7 @@ objects), or the swarm scripts (3), `test-runner` (3, 4, 6), `reviewer` before e
   (Gradle, offline, a second or two) and comes back with the file, the line and the
   compiler's words when it does not compile.
 - New feature → new story in `tests/stories/*.feature` (see `tests/README.md`), with step
-  definitions in `src/test/java/__pkgpath__/steps/`.
+  definitions in `src/test/java/__pkgpath__/steps/`, and unit tests for every method it adds.
 - A new library goes in `build.gradle.kts` (Maven Central). When Playwright's version
   changes, `docker-test.sh` follows it to the matching image by itself.
 
@@ -118,7 +149,8 @@ objects), or the swarm scripts (3), `test-runner` (3, 4, 6), `reviewer` before e
   `|` tables, `**bold**`, `*italic*`, `` `code` ``). Keep it describing what the build
   actually does, in present tense.
 - `{{name}}` placeholders are filled in at build time: `{{date}}`, `{{unitTests}}` (the
-  JUnit tests of the last run, from `build/test-results/`), `{{stories}}` (the scenarios
+  JUnit tests of the last run, from `build/test-results/`), `{{coverage}}` (the last full
+  run's, from JaCoCo's report), `{{stories}}` (the scenarios
   in `tests/stories/`), plus anything `docs/design-data.js` exports, if it exists.
 - Build: `node docs/make-design-doc.js` after a full run (Node on the host). It writes
   `docs/<Project-Name>-design.fodt`, and an `.odt` when LibreOffice (`soffice`) is present;
@@ -154,6 +186,11 @@ too) rejects a diff that has:
 - an XPath or structural CSS locator, or a locator written outside `pages/`;
 - a page object changed by anyone but the `designer`'s task;
 - an empty test, a test without an assertion, or one that would pass without the change;
+- a new or changed method that no unit test in the diff calls, a class without its
+  `<Class>Test`, or a rule with a number whose test's name does not hold the number;
+- a unit test outside the web layer that uses Playwright, a page object or `TestApp`;
+- a JaCoCo exclusion, a lower bar in `build.gradle.kts`, or anything else that takes code
+  out of the 100% coverage (only the owner may ask for that);
 - a user name, password or other fixed test user in code instead of `TestUser.name()`;
 - a scenario of the story with no step that would fail without the change.
 
@@ -167,11 +204,13 @@ jobs mean here.
 - `planner`: the contract also fixes the page-object methods the steps will call, and
   gives `pages/` to the designer's task.
 - `implementer`: Java in `src/main/java/` and steps/tests in `src/test/java/`, never
-  `pages/`; it verifies with `./gradlew test --tests ...` or `-Dcucumber.filter.name=...`.
+  `pages/`; it writes each class's `<Class>Test` with the class, verifies with `./gradlew
+  test --tests ...` or `-Dcucumber.filter.name=...`, then `./gradlew test` for the coverage.
 - `designer`: the page objects (only it changes them), the markup and CSS in
   `src/main/resources/public/`, and accessible names, labels and test ids for locators.
 - `test-runner` (Haiku): runs `./gradlew test` (or `./docker-test.sh`) and reports only
-  the failed tests, each assertion message in a line or two, and the `trace:` paths.
+  the failed tests, each assertion message in a line or two, and the `trace:` paths, with
+  the `Coverage:` line and, when the run failed on it, the lines naming what never ran.
 - `reviewer`: section 6 is its Java checklist.
 - `doc-writer`: section 4.
 
