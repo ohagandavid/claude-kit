@@ -168,7 +168,20 @@ Table: What the first audit found
 
 Rereading the fixed hooks turned up two more, fixed the same way: a commit spelt with a backslash (`git comm\it`), and an approved story renamed away with `git mv`, which the lock now sees as the old file leaving.
 
-A second audit of the fixed hooks, and a live check after the fixes, were started and could not finish: the account's usage limit for Claude Code was reached (the live check had passed earlier the same day, before the audit's fixes). Both are owed before the next change to a hook.
+**The second audit** ran on the fixed hooks (26 turns, $1.66; a first try was cut off by the account's usage limit). Every fix from the first audit held under variations, and `own-files.sh` held on everything tried: git's folder by every path and symlink, the story lock by every spelling. It found one more way round the reading agents' hook and a class of them round the commit guard.
+
+Table: What the second audit found
+| Hook | Way round | Now |
+| --- | --- | --- |
+| `agent-bash.sh` | Brace expansion builds a word after the hook has looked: `git diff --{output=f,stat}` | A brace outside quotes refuses the command (`"HEAD@{1}"` goes in quotes) |
+| `own-commit.sh` | More spellings of a commit: an option with its value as a separate word (`--work-tree . commit`), a redirect straight after the word, `git-commit` by its path, an alias set through `GIT_CONFIG_*` | All counted as commits; and a search for the words "git commit" no longer is |
+| `own-commit.sh` | The worktree a commit lands in: `cd -P`, `cd .. && cd other`, two `-C`, `pushd`, `env -C`, `--work-tree=` | The command's moves are followed in order, each from where the last led |
+| `own-commit.sh` | `chmod 644` on `own-files.sh` made the guard skip the worktree | The guard runs the hook with bash, executable or not |
+| `own-commit.sh` | The story-writer's subject: `-m Code -m "Story: ..."`, `--message=`, `--squash`, `--am` for `--amend` | The command is read into its words: the first message of any spelling must be the waiting subject, options that take the message from elsewhere are refused, and git's short forms of `--amend` count |
+
+What the second audit showed about the commit guard is a limit, not a list. It reads a command's text before the shell does, so it catches the commit as Claude writes it and the slips around it; an agent with a whole shell can still commit in ways no reading of text will see (`c=commit; git $c`, `echo commit | xargs git`, a script, git's plumbing) or edit the guard's own file. The guard now says so in its last lines. It is one of three checks and not the gate: `review-swarm.sh` compares every branch's files with its task before any merge, and the reviewer reads every diff. A check on git's own side (a `pre-commit` hook that reads the worktree's claim) would see every spelling for a claimed task; that is a story of its own.
+
+A third audit, after these fixes, was not run: the kit's tests replay every reported input, and the live check passed again after the last change.
 
 Left for the owner, each with its reason. An alias kept in git's config (`git config alias.c commit`, then `git c`) is a commit the guard does not see, like the plumbing below. A commit made without `git commit` (`git commit-tree` with `update-ref`, or work brought in by `git merge` and `git cherry-pick`) is not checked: it takes deliberate plumbing, and the reviewer and `review-swarm.sh` still read every branch before it merges. On a disk that ignores case (macOS), `Tests/Stories/x.feature` would reach a locked story by another spelling; this machine is Linux and it was not tried. And three honest commands are refused by the reading agents' hook, by design: a commit message with a line break or a here-document (the agents are told to use `-m "..."`, and a second `-m` is allowed), a backslash in a search pattern, and `git --no-pager`.
 

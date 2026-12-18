@@ -925,6 +925,8 @@ story-writer|git commit -m "Story: Keep the score (awaiting approval)" -m "Two s
 reviewer|git log --format="%h %s" -n 3
 reviewer|git log --grep='a (b) $c'
 reviewer|git show HEAD:"a b.txt"
+reviewer|git log -n 3 "HEAD@{1}"
+story-writer|git commit -m 'Story: Keep the score (awaiting approval)' -m "Two."
 ROWS
 
 scenario "Anything else is refused before it runs ($PTYPE)"
@@ -964,6 +966,10 @@ reviewer|git log =(touch z1)
 reviewer|git log -1 -- *(e:'touch x':)
 reviewer|git log $HOME
 reviewer|git log "$HOME"
+reviewer|git diff --{output=review.txt,stat}
+reviewer|git show HEAD {--output=x,}
+planner|git diff {--output=plan.txt,HEAD}
+story-writer|git commit -m "Story: Keep the score (awaiting approval)" {--amend,}
 ROWS
 check "the reviewer's list" grep -qF "The reviewer runs only git diff, git log, git show, git status:" <<< "$(bash_hook "$D" reviewer "node x")"
 check "the planner's list" grep -qF "The planner runs only git log, git diff, git status:" <<< "$(bash_hook "$D" planner "node x")"
@@ -1246,12 +1252,36 @@ git commi"t" -am x
 /usr/bin/git commit -am x
 git -c alias.c=commit c -am x
 git comm\it -am x
+git --work-tree . commit -am x
+git --git-dir .git commit -am x
+git commit>/dev/null -am x
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.c GIT_CONFIG_VALUE_0=commit git c -am x
+/usr/lib/git-core/git-commit -am x
+sh -c "git commit -am x"
 ROWS
 check "what is not a commit still passes" test "$(commit_hook "$D" implementer "git log --grep commit; echo git-commit")" = allow
+check "nor is a search for the words" test "$(commit_hook "$D" implementer 'git log --grep "git commit"')" = allow
+check "nor a search for alias." test "$(commit_hook "$D" implementer 'git log --grep=alias.')" = allow
+chmod 644 "$D/.claude/hooks/own-files.sh"
+check "taking the edit hook's executable bit away does not switch the guard off" grep -q '^deny: .*CLAUDE.md' <<< "$(commit_hook "$D" implementer "git commit -am x")"
+chmod 755 "$D/.claude/hooks/own-files.sh"
 git -C "$D" checkout -q -- CLAUDE.md; (cd "$D" && .claude/own-task.sh --clear >/dev/null)
 W6=$D-other; git -C "$D" worktree add -q "$W6" -b other6-$PTYPE; echo stray >> "$W6/CLAUDE.md"
 check "a commit sent to another worktree is judged there (git -C)" grep -q '^deny: ' <<< "$(commit_hook "$D" implementer "git -C $W6 commit -am x")"
 check "and after cd" grep -q '^deny: ' <<< "$(commit_hook "$D" implementer "cd $W6 && git commit -am x")"
+w6=$(basename "$W6")
+while IFS= read -r c; do
+  check "wherever the command goes: $c" grep -q '^deny: ' <<< "$(commit_hook "$D" implementer "$c")"
+done <<ROWS
+cd -P ../$w6 && git commit -am x
+cd -- ../$w6 && git commit -am x
+cd .. && cd $w6 && git commit -am x
+cd ..; git -C $w6 commit -am x
+git -C .. -C $w6 commit -am x
+pushd ../$w6 && git commit -am x
+env -C ../$w6 git commit -am x
+git --work-tree=../$w6 commit -am x
+ROWS
 check "the main session there is still free" test "$(commit_hook "$D" "" "git -C $W6 commit -am x")" = allow
 git -C "$D" worktree remove --force "$W6"
 echo "    And one more" >> "$D/$ST"
@@ -1262,8 +1292,17 @@ done <<'ROWS'
 git commit -am "Keep the score" -m "Story: Keep the score (awaiting approval)"
 git commit -am "Story: Keep the score (awaiting approval) - approved by owner"
 git commit --amend -am "Story: Keep the score (awaiting approval)"
+git commit --am -am "Story: Keep the score (awaiting approval)"
+git commit --amen -am "Story: Keep the score (awaiting approval)"
+git commit -am Code -m "Story: Keep the score (awaiting approval)"
+git commit -a --message=Code -m "Story: Keep the score (awaiting approval)"
+git commit -a --message Code -m "Story: Keep the score (awaiting approval)"
+git commit -a --squash=HEAD -m "Story: Keep the score (awaiting approval)"
+git commit -a -F msg.txt
 ROWS
 check "the amend refusal says why" grep -qF -- "--amend would fold the story into the last commit" <<< "$(commit_hook "$D" story-writer "git commit --amend -am \"Story: Keep the score (awaiting approval)\"")"
+check "single quotes for the subject, double for the rest" test "$(commit_hook "$D" story-writer "git commit -am 'Story: Keep the score (awaiting approval)' -m \"Two.\"")" = allow
+check "--message= is a message too" test "$(commit_hook "$D" story-writer "git commit -a --message=\"Story: Keep the score (awaiting approval)\"")" = allow
 check "a second -m after the right subject is fine" test "$(commit_hook "$D" story-writer "git commit -am \"Story: Keep the score (awaiting approval)\" -m \"Two scenarios.\"")" = allow
 git -C "$D" checkout -q -- "$ST"
 git -C "$D" rm -q "$ST"

@@ -33,7 +33,8 @@ one="one git command per call, with no pipe, redirect, &&, ;, \$(...) or backtic
 # ("--out""put" is --output). Whatever could make the shell do more than run one git command
 # refuses it: an operator or a bracket outside quotes (zsh, the shell on many machines, runs
 # code from =(...) and from glob qualifiers such as *(e:'...':)), a $ outside single quotes
-# (substitution, and words built from variables), a backtick, a backslash, a line break, an
+# (substitution, and words built from variables), a brace outside quotes (--{output=f,stat}
+# becomes --output=f; write "HEAD@{1}" in quotes), a backtick, a backslash, a line break, an
 # unclosed quote.
 case $cmd in *$'\n'*|*$'\r'*|*'`'*|*\\*) deny "$one" ;; esac
 words=() word= has= q=
@@ -47,7 +48,7 @@ for ((i = 0; i < ${#cmd}; i++)); do
     case $c in
       "'"|'"') q=$c; has=1 ;;
       ' '|$'\t') if [ -n "$has" ]; then words+=("$word"); word= has=; fi ;;
-      ';'|'&'|'|'|'<'|'>'|'('|')'|'$') deny "$one" ;;
+      ';'|'&'|'|'|'<'|'>'|'('|')'|'$'|'{'|'}') deny "$one" ;;
       *) word+=$c; has=1 ;;
     esac
   fi
