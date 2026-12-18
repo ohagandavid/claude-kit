@@ -4,5 +4,5 @@ Next:
   git add -A && git commit -m "Start from the Claude starter kit"
   npx @playwright/mcp@0.0.87 install-browser chrome-for-testing   # once per machine, about 170 MB: the browser for the Playwright MCP server (.mcp.json)
 Then replace the placeholder app (src/main/resources/public/, App.java, tests/stories/counter.feature,
-the steps and the CounterPage page object, docs/design.md) with the real one, story first: ask Claude
+the steps and the CounterPage page object, AppTest, docs/design.md) with the real one, story first: ask Claude
 for it and the orchestra in .claude/ takes it from there (CLAUDE.md, "The orchestra").
