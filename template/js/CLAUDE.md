@@ -18,6 +18,29 @@ the same kind of result. The main session conducts it with a team of subagents
 - `tests/stories/a-place-for-everything.feature` fails any run that breaks the plan, and
   `./docker-test.sh node tests/layout.js` lists what breaks it.
 
+## Unit tests: no code without them
+
+- **Code is not done until it has unit tests.** Every function you add or change gets a unit
+  test in `tests/unit/`, written with the code, in the same commit. A story passing is not
+  enough: stories say what a user sees, unit tests hold each function and each number.
+- **A rule with a number in it** (how many, how much, how long) gets a test of its own in
+  `tests/unit/rules-<subject>.test.js`, named for the rule in a plain sentence that holds the
+  number, and a line of the same words in `tests/stories/rules-one-at-a-time.feature`. Check
+  each number in one test only.
+- **A unit test loads only the part it is about**, with `part('<folder>')` and no page. Only
+  a test of the GUI itself loads the whole page, in a file named `gui-<subject>.test.js`
+  (`tests/stories/one-part-at-a-time.feature` fails any other that does).
+- **A full run fails below 100% coverage.** It ends with a `Coverage` line: all the tests
+  together must have run 100% of every script the page loads, and the unit tests alone 100%
+  of the rules (the folders `js/README.md` does not mark as touching the page). When it
+  fails it names what never ran; `tests/out/coverage.txt` has every script's functions and
+  lines that no test ran. The answer to a gap is a test, or deleting code nothing needs.
+  `./docker-test.sh --quick --coverage` checks it without the photographs.
+- **Never lower the 100%, and never leave code out of the measure**, without the owner's
+  OK: not in `tests/coverage.js`, not in `run-tests.sh`, not with `--no-coverage` on the run
+  you hand back. If some code truly cannot be run by a test, stop and ask.
+- `tests/README.md`, "Adding a unit test", has the how, with examples.
+
 ## 0. The request workflow
 
 1. **Branch.** Every request gets its own branch from `main` (and, locally, its own
@@ -28,7 +51,8 @@ the same kind of result. The main session conducts it with a team of subagents
    words a user would use. Show it to the owner and **wait for their OK**. Commit it on
    the branch as "Story: <name> (awaiting approval)". The `/story-first` skill does this.
 3. **Implement** until the story and everything else passes: `./docker-test.sh --story
-   <regex>` while working, `./docker-test.sh --quick` after each change.
+   <regex>` while working, `./docker-test.sh --quick` after each change. Write the unit
+   tests with the code ("Unit tests", below): a change without them is not done.
 4. **Full run.** `./docker-test.sh` (no options) must exit 0 before you hand anything back.
 5. **Design doc.** Regenerate it (section 4) so it matches the build; the owner prefers
    OpenDocument (`.odt`) over Word or PDF.
@@ -57,7 +81,7 @@ The main session keeps steps 1, 6 to 8 and every word to the owner.
 ## 2. Test in Docker, not on the host
 
 - Run tests with `./docker-test.sh` (same options as `run-tests.sh`: `--quick`,
-  `--shots`, `--only a,b`, `--story <regex>`, `--accept a,b|all`). It builds the image from
+  `--shots`, `--only a,b`, `--story <regex>`, `--accept a,b|all`, `--coverage`). It builds the image from
   `.devcontainer/Dockerfile` on first use and mounts only the current worktree, with no
   network, so parallel worktrees can test at once. It photographs the screens in both
   Firefox (`tests/out/`) and Chromium (`tests/out/chromium/`); `SCREEN_BROWSER=firefox
@@ -95,7 +119,8 @@ The main session keeps steps 1, 6 to 8 and every word to the owner.
   opens a page and reads it between test runs. It needs its own browser build, fetched
   once per machine (about 170 MB): `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing`.
   If the server says the browser is not installed, run that; the settings allow it.
-- New feature → new story in `tests/stories/*.feature` (see `tests/README.md`).
+- New feature → new story in `tests/stories/*.feature` (see `tests/README.md`), and unit
+  tests for every function it adds ("Unit tests", above).
 - If a tool is missing from the container, add it to `.devcontainer/Dockerfile`, and an
   npm package to `package.json` with `package-lock.json` (the image tag follows those
   files' hash, so it rebuilds automatically).
@@ -115,7 +140,7 @@ The main session keeps steps 1, 6 to 8 and every word to the owner.
   `|` tables, `![caption](tests/out/<screen>.png)` pictures, `**bold**`, `*italic*`,
   `` `code` ``). Keep it describing what the build actually does, in present tense.
 - `{{name}}` placeholders are filled in at build time: `{{date}}`, `{{unitTests}}`,
-  `{{stories}}`, `{{screens}}`, plus anything `docs/design-data.js` exports (it may load
+  `{{coverage}}`, `{{stories}}`, `{{screens}}`, plus anything `docs/design-data.js` exports (it may load
   the app through `tests/harness.js` and read its real data, so numbers never go stale).
 - Build: `./docker-test.sh node docs/make-design-doc.js` after a full run (it embeds the
   screenshots and refuses any whose screen story failed). It writes

@@ -128,7 +128,37 @@ function problems() {
   return out;
 }
 
-module.exports = { files, folderOf, lineCount, map, read, problems, LANGUAGE, MAP, MAX_LINES };
+// What a file of unit tests asks the harness for, read without running it: the whole page
+// (load), parts by name (part('app')), or folders it lists itself (bare(['app'])). `unnamed`
+// holds the lines of a part() or bare() whose folders are not written out as plain words.
+function loads(file) {
+  const ast = acorn.parse(fs.readFileSync(path.join(ROOT, file), 'utf8'), { ecmaVersion: 'latest', sourceType: 'script', locations: true });
+  const ASKS = ['load', 'part', 'bare'], local = new Map(), spaces = new Set(), out = { page: false, parts: [], bare: [], unnamed: [] };
+  const harness = n => n && n.type === 'CallExpression' && n.callee.name === 'require' && n.arguments[0] && /(^|\/)(harness|rules)$/.test(String(n.arguments[0].value));
+  walk.simple(ast, {
+    VariableDeclarator(d) {
+      if (!harness(d.init)) return;
+      if (d.id.type === 'Identifier') spaces.add(d.id.name);
+      else for (const p of d.id.properties) if (p.type === 'Property' && ASKS.includes(p.key.name)) local.set(bound(p.value)[0], p.key.name);
+    }
+  });
+  // load, part or bare, when n is the harness's own: a name brought in from it, or harness.load
+  const asked = n => n.type === 'Identifier' ? local.get(n.name)
+    : n.type === 'MemberExpression' && !n.computed && ASKS.includes(n.property.name) && (harness(n.object) || spaces.has(n.object.name)) ? n.property.name : undefined;
+  const words = list => list.every(a => a && a.type === 'Literal' && typeof a.value === 'string') ? list.map(a => a.value) : null;
+  out.page = [...local.values()].includes('load');
+  walk.simple(ast, {
+    MemberExpression(n) { if (asked(n) === 'load') out.page = true; },
+    CallExpression(n) {
+      const what = asked(n.callee), a = n.arguments[0];
+      if (what === 'part') { const w = words([a]); if (w) out.parts.push(w[0]); else out.unnamed.push(n.loc.start.line); }
+      if (what === 'bare') { const w = a && a.type === 'ArrayExpression' && words(a.elements); if (w) out.bare.push(w); else out.unnamed.push(n.loc.start.line); }
+    }
+  });
+  return out;
+}
+
+module.exports = { files, folderOf, lineCount, map, read, loads, problems, LANGUAGE, MAP, MAX_LINES };
 
 if (require.main === module) {
   const found = problems();
