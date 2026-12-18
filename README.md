@@ -95,7 +95,9 @@ Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (aft
 | `cucumber.js`, `tests/` | The story system: `harness.js` loads `index.html` into jsdom with a seeded `Math.random` and a frozen clock; `world.js` runs each scenario in jsdom or a headless browser; the jsdom canvas notes drawing slips (NaN, Infinity, negative radii, "undefined" text) and fails the story; `page/story.js` has click/press/type/frames helpers; `params.js` the shared words; `formatter.js` one line per scenario; `tests/README.md` explains it all |
 | `docs/design.md` → `docs/make-design-doc.js` | Markdown design doc with `{{placeholders}}` (test counts, date, and live values from `docs/design-data.js`) and screenshots, turned into a styled `.odt` (via `soffice`) |
 | `.gitignore`, `.dockerignore`, `.nojekyll` | Test output, node_modules, the intermediate .fodt; `.nojekyll` so GitHub Pages serves the repo as-is |
-| `index.html`, `js/main.js`, `style.css` | The placeholder app |
+| `index.html`, `js/app/`, `js/gui/`, `js/main.js`, `style.css` | The placeholder app, laid out to the plan: the rules in `js/app` (no page), what the user sees in `js/gui`, joined by `js/main.js` |
+| `js/README.md` | The map of the code: a table of folders in loading order, what each holds, what it may build on and whether it touches the page, with the rules (one direction, the GUI holds no rules, no script over 300 lines). `CLAUDE.md` sends every session there first |
+| `tests/layout.js`, `tests/stories/a-place-for-everything.feature` | The check that holds the code to the map: it reads the map's own table and the scripts (with acorn, without running them) and fails the run, in words, for a script outside the map, one the page forgot, a name used from a folder the row does not allow, the page touched from the rules, or a script over 300 lines. `node tests/layout.js` lists the same at any time |
 
 ## The Java type
 
@@ -129,6 +131,10 @@ A js project's settings *ask* before `git push`, because pushing `main` is how i
 deployed (GitHub Pages serves the repo as-is) and the owner says when; Claude pushes after
 that OK. A java project's settings *deny* it: there is nothing to deploy by a push, so the
 owner pushes themselves. Both force-pushes are denied everywhere.
+
+## The code has a plan
+
+Lifted from Lightlag, where it keeps the game's code in its folders from one session to the next. Each project's `CLAUDE.md` now starts with "The code has a plan: read it before adding to it", which names a map beside the code and the check that fails any run that breaks it. The map's table is the source: the check reads the folders (js) or packages (java), their order and what each may build on from it, so growing the app means adding a row to the map, not changing a test. In a js project the check is a story with Lightlag's script reader; in a java project it is the JUnit test `LayoutTest` (packages in the map, imports in one direction, no source file over 300 lines). The planner gives each new file to the folder the map names, and the reviewer rejects a file put elsewhere. Lightlag's own catalogue and notice board were left there.
 
 ## Adding a project type
 
