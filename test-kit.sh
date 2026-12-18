@@ -5,7 +5,7 @@
 #                             Java type's traces; the first one downloads Gradle and the libraries)
 #   ./test-kit.sh --no-gradle the same without that Gradle run (a few seconds)
 #   ./test-kit.sh --full      also make a project of each type and run its full Docker test run
-#   ./test-kit.sh --live      also run one real Claude Code session (Haiku, a few cents) in a
+#   ./test-kit.sh --live      also run one real Claude Code session (Haiku, 10 to 15 cents) in a
 #                             scratch project, to check what only the real thing can show:
 #                             where a subagent's worktree starts and what the hooks are sent
 # Exit code 0 = all passed.

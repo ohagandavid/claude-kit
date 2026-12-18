@@ -14,7 +14,7 @@ into a new project, so these rules and `.claude/` here never reach one.
 - **`./test-kit.sh` must exit 0** before anything is handed back (`--no-gradle` while
   working, a few seconds; the full run, with one real Gradle run, before the merge;
   `--full` also builds a project of each type in Docker; `--live` also runs one real Claude
-  Code session on Haiku, a few cents, for what only the real thing shows: run it when a
+  Code session on Haiku, 10 to 15 cents, for what only the real thing shows: run it when a
   change touches hooks, settings or agents). Every story's scenarios get
   checks in `test-kit.sh`, under the scenario's own name.
 - **Design doc**: keep `docs/design.md` true to the kit, then `docs/make-kit-doc.sh` for

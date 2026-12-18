@@ -72,7 +72,7 @@ A claim is made with `.claude/own-task.sh docs/plans/<task>.json <task-id>`, or 
 
 ## Guards at the commit, the stop and the start
 
-The edit hook can't see a file changed by a shell command, so four more hooks in every project's settings cover what it misses, and each lets the action through when a tool it needs (`jq`, `node`) is missing.
+The edit hook can't see a file changed by a shell command, so four more hooks in every project's settings cover what it misses, and each lets the action through when a tool it needs (`jq`, `node`) is missing; `status.sh` tells the session when `jq` is.
 
 Table: The other hooks
 | Hook | When | What it does |
@@ -85,6 +85,28 @@ Table: The other hooks
 The `test-runner` takes failures from the run's own list (`tests/out/fails.txt`, or Gradle's results and traces in a Java project) and ends each with the probable file; a failure still there after the 3 tries goes to the `reviewer` with that report before the owner is asked.
 
 Both types' settings ask before git commands that throw away uncommitted work (`checkout -- <file>`, `checkout .`, `restore`, `clean`, `worktree remove --force`), while everyday `checkout`, `switch` and `worktree add` run without a prompt. A js project asks before `git push`, because a push of `main` deploys it to GitHub Pages and the owner decides when; a java project denies it, since nothing deploys by a push. Each type has Playwright's MCP server in `.mcp.json`, pinned at `@playwright/mcp@0.0.87` and headless (js's on Chromium), so it starts on a machine with no screen, and the settings enable it, so a new project doesn't stop at an approval prompt. The kit itself has a `CLAUDE.md` and an `/add-project-type` skill at its top level, outside `template/`, so no project gets them.
+
+## Subagents on the task branch, readers that only read
+
+A review of the kit against real Claude Code (2.1.352) found three things it had taken for granted, and a fourth it had said but not done.
+
+**Where a subagent's worktree starts.** An agent with `isolation: worktree` gets its worktree from Claude Code, which by default starts it from the remote's default branch, not from the session's HEAD. The kit never pushes without the owner's say-so, so once a project had a remote, an `implementer` or `designer` started without the story and the plan, and its claim failed with "No plan at docs/plans/<task>.json". Both types' settings now say `"worktree": {"baseRef": "head"}`, which starts the worktree from the session's last commit. Without a remote Claude Code already did that, which is why it had not shown.
+
+**What the reading agents may run.** The `reviewer`, `planner` and `story-writer` used to list scoped commands in their `tools:` (`Bash(git diff:*)`). Claude Code reads that as plain Bash: in the review a "read-only" reviewer ran `node` as soon as the session allowed it. Their `tools:` now say `Bash`, and a hook, `.claude/hooks/agent-bash.sh`, run before every Bash command, is the limit.
+
+Table: What agent-bash.sh allows
+| Agent | Commands |
+| --- | --- |
+| `reviewer` | `git diff`, `git log`, `git show`, `git status` |
+| `planner` | `git log`, `git diff`, `git status` |
+| `story-writer` | `git status`, `git log`, `git add`, `git commit` (the commit guard still checks what it commits) |
+| every other agent, and the main session | not checked by this hook |
+
+One git command per call. The hook reads the command a character at a time, as the shell would: text inside quotes is set aside, and an operator outside quotes (`|`, `>`, `<`, `&`, `;`), a `$(...)`, a backtick, a backslash, a line break or an unclosed quote refuses the command; so does `git -C`, and `--output` on `diff`, `log` and `show`, which writes a file. There are no pipes at all, not even to `head` or `grep`: the refusal, and each agent's own file, say how to get less output from git itself (`-n <count>`, `--stat`, `--name-only`, `-- <path>`, `--grep`, `-G`). A refusal names the agent's commands and says to tell the main session what else is needed.
+
+**A swarm worker can undo and merge.** `review-swarm.sh` and the commit guard told a worker to undo a stray change with `git checkout`, which a worker is denied, and to `git merge` the task branch after a conflict, which it was not allowed; it could not delete a stray new file either, so it spent its turns and review rounds. A headless worker may now run `git restore`, `git rm`, `rm` and `git merge` besides its git and test commands, and the messages name those: `git restore --source=<task branch> -- <file>`, or `git rm <file>` for a file the branch added, from the review; `git restore <file>, or rm a new one` from the commit guard. Push, reset, checkout, switch and worktree commands stay denied, and the commit guard still refuses a commit that deletes a file the task does not own.
+
+**A missing jq is said out loud.** Every hook needs `jq` (a system program, `apt install jq`) and lets the action through without it. The hooks were meant to say so, but Claude Code shows nobody what a hook writes to stderr when it exits 0. Now `status.sh`, whose lines Claude does read, starts a session on such a machine by saying that file ownership, the commit guard, the commit-before-stopping rule and the reading agents' limits are not being checked, how to install jq, and to tell the owner before handing work to subagents. `init.sh` says the same when it makes a project, and names a missing `docker` with the host fallback.
 
 ## GitHub issues, once a project has a repo
 
@@ -118,3 +140,5 @@ The roles, contracts first, a worktree per worker, file ownership checked before
 ## Testing the kit
 
 `./test-kit.sh` plays the stories `tests/stories/orchestra-js.feature` and `java-orchestra.feature` against `init.sh` and the swarm scripts in temporary folders, with a stand-in for Claude Code that logs its arguments and acts out workers and reviewers (writing, straying, breaking tests, running out of turns, being rejected), so no model is called. For the Java type it also runs Gradle once for real, with a scenario that fails on purpose, to see its trace kept and no other (`--no-gradle` skips that), and it checks that a js project comes out byte for byte as the orchestra-js merge made it. `./test-kit.sh --full` also makes a project of each type and runs its full Docker test run. The scripts were also run once for real: a one-task plan swarmed, reviewed and merged by Haiku for two cents.
+
+The stand-in and the hand-written hook inputs can only show that the kit agrees with what it believes Claude Code does. `./test-kit.sh --live`, run only on request, checks the belief: it makes a js project with a remote whose main lacks the plan, adds a probe hook that records what each hook is sent and what a subagent's worktree holds at that moment, and has one real session on Haiku start an `implementer` and a `reviewer`. It checks that the implementer's worktree holds the unpushed plan and starts from the task branch's last commit, that its claim succeeds, that the reviewer's `git log` runs and its `node` never does though the session allows node, and that the hooks are sent the agent's name and the subagent's own worktree as `cwd`. A check that fails prints what Claude Code really sent. The first run passed its 13 checks and cost 14 cents; without Claude Code on the machine it says so and skips.

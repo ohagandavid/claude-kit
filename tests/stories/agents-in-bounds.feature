@@ -129,7 +129,7 @@ Feature: Subagents start on the task branch, read-only agents are read-only, and
   Scenario: The live check is run only on request
     When the owner runs "./test-kit.sh" or "./test-kit.sh --full"
     Then no real Claude session is started, as before
-    And "./test-kit.sh --live" starts one, on Haiku, and says what it cost at the end (a few cents)
+    And "./test-kit.sh --live" starts one, on Haiku, and says what it cost at the end (10 to 15 cents)
     And without Claude Code on the machine it says so and skips, without failing
 
   Scenario: Live, a subagent's worktree has the unpushed plan
