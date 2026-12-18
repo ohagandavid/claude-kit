@@ -9,6 +9,18 @@ Every request follows the same workflow so they never collide and the owner alwa
 the same kind of result. The main session conducts it with a team of subagents
 ("The orchestra", at the end): it hands each step to the agent named there.
 
+## The code has a plan: read it before adding to it
+
+- [`src/main/java/__pkgpath__/README.md`](src/main/java/__pkgpath__/README.md) is the map of
+  the code: a package for each part of the app and what each may build on. Read it before
+  you add a class or a new kind of thing, and put the code where it says. A class may use
+  only its own package and the packages before it that its row names; only the part that
+  shows the page touches the page (`src/main/resources/public/`, and in the tests the page
+  objects); no source file is longer than 300 lines. A new part of the app is a new row in
+  the map.
+- The JUnit test `LayoutTest` fails any run that breaks the plan (`./gradlew test --tests
+  '*LayoutTest'` runs it alone).
+
 ## 0. The request workflow
 
 1. **Branch.** Every request gets its own branch from `main` (and, locally, its own

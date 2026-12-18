@@ -32,6 +32,10 @@ Table: The app at a glance
 
 The placeholder page counts clicks on **Count** and says how many with the right plural ("Counted 1 time.", "Counted 3 times."), and greets whoever types their name.
 
+### How the code is laid out
+
+The code has a plan, written down in `src/main/java/__pkgpath__/README.md`: a package for each part of the app, each importing only from the packages its row names, and no source file longer than 300 lines. The JUnit test `LayoutTest` reads the table and fails any test run that breaks it.
+
 ## 4. Testing
 
 Every request starts as a Gherkin story in `tests/stories/`, approved before any code is written, and the full run passes before anything is merged. {{stories}} stories play the real app in a headless Chromium through Cucumber-JVM, reaching the page only through page objects; {{unitTests}} JUnit tests check the server and the page directly. A failed test leaves a Playwright trace in `build/traces/`.

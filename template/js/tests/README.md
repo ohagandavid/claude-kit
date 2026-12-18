@@ -104,6 +104,7 @@ keep it out of normal runs while it is being written.
 | [Cucumber](https://github.com/cucumber/cucumber-js) (`@cucumber/cucumber`) | Runs the stories in `tests/stories/*.feature` |
 | [jsdom](https://github.com/jsdom/jsdom) | A standard DOM in Node: `index.html` is parsed for real and its scripts run in order |
 | [Playwright](https://playwright.dev) | Drives a headless browser for the screens and photographs them |
+| [acorn](https://github.com/acornjs/acorn) and `acorn-walk` | Read the app's scripts as a plan (`tests/layout.js`), to hold the folders to the map in `js/README.md` |
 | [pixelmatch](https://github.com/mapbox/pixelmatch) and [pngjs](https://github.com/pngjs/pngjs) | Compare each screen with its approved baseline |
 | `node:test` and `node:assert` | Node's own test runner, for the low-level invariants in `tests/unit/` |
 

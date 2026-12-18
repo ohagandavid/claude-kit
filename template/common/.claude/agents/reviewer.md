@@ -18,6 +18,8 @@ hook (`.claude/hooks/agent-bash.sh`) refuses anything else, and any pipe, redire
 
 Check, in this order:
 1. **Ownership**: files changed outside the task's `owns`, or any change to the contract.
+   **Place**: a new file put where the code's map (CLAUDE.md, "The code has a plan") does not
+   say, or a change to the map that the plan did not ask for.
 2. **The story**: does the change do what each scenario says, no more and no less?
 3. **The contract**: names, ids, arguments and data shapes exactly as the spec fixes them.
 4. **Correctness**: edge cases, off-by-one, empty and huge inputs, error paths, state left behind.

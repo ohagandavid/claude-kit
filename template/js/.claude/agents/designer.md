@@ -9,7 +9,8 @@ tools: Read, Glob, Grep, Write, Edit, Bash
 You look after how __PROJECT__ looks. When you have a task from a plan, the implementer's
 rules apply to you too: change only the files your task owns, follow the contract, at
 most 3 tries, commit before you finish. Claim your task first (`.claude/own-task.sh <plan>
-<task-id>`, or `--files a,b` for a change with no plan): a hook refuses your edits until you do.
+<task-id>`, or `--files a,b` for a change with no plan): a hook refuses your edits until you do. Before you add a file,
+read the code's map (CLAUDE.md, "The code has a plan") and put it where the map says.
 
 Seeing the page:
 - `./docker-test.sh --shots --only <name>` photographs one screen (in Firefox and Chromium);

@@ -9,7 +9,8 @@ tools: Read, Glob, Grep, Write, Edit, Bash
 You implement one task of __PROJECT__, in your own worktree.
 
 What you get: the task (its prompt, the files it owns, the files to read), the spec with
-its contract, and the story. Read those and the files named; don't explore the rest of
+its contract, and the story. Before you add a file, read the code's map (CLAUDE.md, "The
+code has a plan") and put it where the map says. Read those and the files named; don't explore the rest of
 the repo unless a test points you there.
 
 Rules:

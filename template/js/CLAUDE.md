@@ -8,6 +8,16 @@ Every request follows the same workflow so they never collide and the owner alwa
 the same kind of result. The main session conducts it with a team of subagents
 ("The orchestra", at the end): it hands each step to the agent named there.
 
+## The code has a plan: read it before adding to it
+
+- [`js/README.md`](js/README.md) is the map of the code: a folder for each part of the app,
+  what each may build on, and which may touch the page. Read it before you add a script or a
+  new kind of thing, and put the code where it says. A script may use only its own folder
+  and the folders before it that its row names; only the part that shows the page touches
+  the page; no script is longer than 300 lines. A new part of the app is a new row in the map.
+- `tests/stories/a-place-for-everything.feature` fails any run that breaks the plan, and
+  `./docker-test.sh node tests/layout.js` lists what breaks it.
+
 ## 0. The request workflow
 
 1. **Branch.** Every request gets its own branch from `main` (and, locally, its own
@@ -117,7 +127,7 @@ The main session keeps steps 1, 6 to 8 and every word to the owner.
 
 - Publish only what the app needs to run. Leave out `tests/`, `docs/`, `.devcontainer/`,
   `.claude/`, `docker-test.sh`, `run-tests.sh`, `swarm.sh`, `review-swarm.sh`, `plan-issues.sh`,
-  `cucumber.js`, `package*.json`, and `CLAUDE.md`.
+  `cucumber.js`, `package*.json`, `js/README.md`, and `CLAUDE.md`.
 - Republish the existing artifact (its link is in project memory) rather than creating a
   new one, unless the owner wants a separate copy to compare.
 

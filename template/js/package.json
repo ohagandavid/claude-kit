@@ -11,6 +11,8 @@
   },
   "devDependencies": {
     "@cucumber/cucumber": "12.9.0",
+    "acorn": "8.19.2",
+    "acorn-walk": "8.3.5",
     "jsdom": "29.1.1",
     "pixelmatch": "8.0.0",
     "playwright": "1.66.0",
