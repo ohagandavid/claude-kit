@@ -1855,7 +1855,7 @@ for f in README.md docs/design.md; do
   check "$f: the Java equivalent" says "$KIT/$f" 'JaCoCo'
 done
 check "/add-project-type" says "$KIT/.claude/skills/add-project-type/SKILL.md" 'a coverage tool whose measure a full run holds at 100%'
-check "the design document is rebuilt" test "$KIT/docs/Claude-Starter-Kit-design.odt" -nt "$KIT/tests/stories/unit-tests.feature"
+check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Unit tests and 100% coverage'
 
 if [ -n "$FULL" ]; then
   for t in $("$KIT/init.sh" --list-types | cut -d' ' -f1); do
