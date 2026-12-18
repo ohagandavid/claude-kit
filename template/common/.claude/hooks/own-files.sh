@@ -4,7 +4,9 @@
 #   - planner, story-writer, doc-writer: only docs/plans/, tests/stories/, docs/ (their lanes);
 #   - implementer, designer: must claim a task first (.claude/own-task.sh), then only its files,
 #     never the plan's contract;
-#   - the main session and other agents: free, unless a task is claimed in that worktree.
+#   - the main session and other agents: free, unless a task is claimed in that worktree;
+#   - an approved story (tests/stories/*.feature with work committed after it) is locked: only
+#     the story-writer, or a task whose plan owns the file, changes it.
 # Files outside this project are never checked. Shell commands that write files are not seen.
 input=$(cat)
 if ! command -v jq >/dev/null; then
@@ -59,6 +61,21 @@ if [ ! -f "$claim" ]; then
   case $agent in
     implementer|designer)
       deny "Claim a task first: .claude/own-task.sh docs/plans/<task>.json <task-id> (in this worktree), or for a small change with no plan: .claude/own-task.sh --files <file>,<file>." ;;
+  esac
+  # The story lock. A story git already knows is still open while its own commit, "Story: ...
+  # (awaiting approval)", is the branch's last: the owner may be asking for changes. Once
+  # anything is committed after it, the owner has said yes and work has begun, so a change to
+  # it is a new question for the owner. (The story-writer passed above, by its lane; a task
+  # that owns the file is judged by its claim, below.) A new story file is not locked.
+  case $rel in
+    tests/stories/*.feature)
+      if git -C "$top" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1; then
+        open=
+        if [ "$(git -C "$top" log -1 --format=%H -- "$rel")" = "$(git -C "$top" rev-parse HEAD 2>/dev/null)" ]; then
+          case $(git -C "$top" log -1 --format=%s) in "Story: "*" (awaiting approval)") open=1 ;; esac
+        fi
+        [ -n "$open" ] || deny "$rel is an approved story: work was committed after it, so it is locked. A change to it goes through the story-writer and the owner's OK again: hand the change to the story-writer, which commits it as \"Story: <name> (awaiting approval)\"."
+      fi ;;
   esac
   exit 0
 fi

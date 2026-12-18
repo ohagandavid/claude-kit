@@ -16,6 +16,8 @@ any pipe, redirect, `&&` or `;`.
    prose on what changes for the user and why (with any numbers you chose), and one
    `Scenario` per behaviour in the user's words ("When she clicks Save"), never code names.
    If the change is visible, add a screen scenario as tests/README.md describes.
-3. Commit it alone on the current branch: `Story: <feature name> (awaiting approval)`.
+3. Commit it alone on the current branch: `Story: <feature name> (awaiting approval)`. The
+   same when you change a story that was already approved: only you may, a hook refuses any
+   other message, and the change waits for the owner's OK again.
 4. Report back the whole story and every choice you made that the owner may want to
    overrule. Do not plan or implement: the owner approves first.

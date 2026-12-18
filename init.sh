@@ -98,6 +98,14 @@ done < <(printf '%s\n' "${!from[@]}" | sort)
 echo "Starter kit ($TYPE: $(head -n1 "$KIT/$TYPE/TYPE")) copied into $DEST as \"$NAME\" ($SLUG)."
 if [ ${#skipped[@]} -gt 0 ]; then echo "Already there, left alone (merge by hand):"; printf '  %s\n' "${skipped[@]}"; fi
 [ -d "$DEST/.git" ] || { git -C "$DEST" init -q -b main && echo "Started a git repo on main."; }
+# What the project was made from, for /sync-from-kit later (never overwritten: a project that
+# has one keeps it until a sync records the kit's new commit).
+if [ ! -e "$DEST/.claude/kit.json" ] && [ -d "$DEST/.claude" ]; then
+  commit=$(git -C "$KIT" rev-parse --short HEAD 2>/dev/null) || commit=unknown
+  esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+  printf '{\n  "type": "%s",\n  "name": "%s",\n  "slug": "%s",\n  "kit_commit": "%s"\n}\n' \
+    "$TYPE" "$(esc "$NAME")" "$(esc "$SLUG")" "$commit" > "$DEST/.claude/kit.json"
+fi
 # What the project needs from this machine, said now rather than found out later.
 command -v jq >/dev/null || echo "Note: jq is not installed. The project's hooks need it: without it file ownership, the commit guard and the agents' limits are not checked (new sessions are told so). Install it with: sudo apt install jq"
 command -v docker >/dev/null || echo "Note: docker is not installed. The full test run (./docker-test.sh) needs it; CLAUDE.md section 2 gives the run on the host instead."

@@ -20,10 +20,11 @@ hook=$top/.claude/hooks/own-files.sh
 [ -x "$hook" ] || exit 0
 
 reasons=() bad=()
-skip=
+skip= stories=
 while IFS= read -r -d '' entry; do
   if [ -n "$skip" ]; then skip=; continue; fi
   st=${entry:0:2} path=${entry:3}
+  case $path in tests/stories/*.feature) stories=1 ;; esac
   case $st in R*|C*) skip=1 ;; esac # a rename or copy is followed by its old path
   out=$(jq -nc --arg f "$top/$path" --arg a "$agent" --arg c "$cwd" \
     '{hook_event_name: "PreToolUse", tool_name: "Write", cwd: $c, tool_input: {file_path: $f}} + (if $a == "" then {} else {agent_type: $a} end)' | "$hook")
@@ -32,6 +33,16 @@ while IFS= read -r -d '' entry; do
   bad+=("$path")
   reasons+=("$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<< "$out" | sed -e 's/ edits only / commits only /' -e 's/ Ask the main session for any other file.//' -e 's/ Tell the main session what you need changed there.//')")
 done < <(git -C "$top" status --porcelain=v1 -z --untracked-files=all)
+# A story the story-writer commits waits for the owner's OK, and its message says so: that
+# message is what reopens an approved story (own-files.sh) and what the next session is told.
+if [ ${#bad[@]} -eq 0 ] && [ "$agent" = story-writer ] && [ -n "$stories" ]; then
+  case $cmd in
+    *"Story: "*"(awaiting approval)"*) ;;
+    *) jq -nc --arg r "Not committed: a story is committed alone with the message \"Story: <name> (awaiting approval)\", so that it waits for the owner's OK. Yours does not say so." \
+         '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+       exit 0 ;;
+  esac
+fi
 [ ${#bad[@]} -gt 0 ] || exit 0
 
 # one reason per distinct message (a lane refusal reads the same for every file but its name)
