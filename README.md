@@ -132,6 +132,15 @@ deployed (GitHub Pages serves the repo as-is) and the owner says when; Claude pu
 that OK. A java project's settings *deny* it: there is nothing to deploy by a push, so the
 owner pushes themselves. Both force-pushes are denied everywhere.
 
+## Six more automations
+
+- **Story lock** (every project). A story can be amended while its own commit, "Story: ... (awaiting approval)", is the branch's last. Once work is committed after it, `own-files.sh` refuses changes to it from anyone but the `story-writer`, whose commit must again say "(awaiting approval)", or a task whose plan owns the file; the commit guard holds the same for files changed by shell commands.
+- **Java compile check** (java). After each save of a `.java` file, `java-compile.sh` runs Gradle's incremental compile, offline, and sends back the file, the line and the compiler's message, three errors at most. It takes a second or two, and says nothing when it can't run.
+- **`hook-auditor`** (the kit only, `.claude/agents/`). An Opus subagent that tries inputs against a hook in a scratch project and reports each way round as a row for `test-kit.sh`. Run it whenever a hook changes.
+- **`/sync-from-kit <kit>`** (every project; only the owner starts it). Makes a fresh project of the same type and name from the kit as it is now, compares, and lists what the project lacks, what differs and what is the project's own; nothing is merged before the owner's OK. `init.sh` writes `.claude/kit.json` (type, name, slug, the kit's commit) so a project knows what it was made from.
+- **`/claude-code-upgrade-check`** (the kit only). Compares `claude --version` with `docs/claude-code-version.txt`, the version `./test-kit.sh --live` last passed on (the live run writes it), asks before spending 10 to 15 cents on a new live run, and reports a newer Playwright MCP or Context7 version without changing a pin.
+- **Context7** (java). `.mcp.json` also starts the Context7 documentation server (`@upstash/context7-mcp`, pinned), so agents look up Playwright for Java and Cucumber-JVM instead of guessing. A lookup sends the library's name and the question to Context7's service, nothing of the project's code; take `context7` out of `enabledMcpjsonServers` to switch it off.
+
 ## The code has a plan
 
 Lifted from Lightlag, where it keeps the game's code in its folders from one session to the next. Each project's `CLAUDE.md` now starts with "The code has a plan: read it before adding to it", which names a map beside the code and the check that fails any run that breaks it. The map's table is the source: the check reads the folders (js) or packages (java), their order and what each may build on from it, so growing the app means adding a row to the map, not changing a test. In a js project the check is a story with Lightlag's script reader; in a java project it is the JUnit test `LayoutTest` (packages in the map, imports in one direction, no source file over 300 lines). The planner gives each new file to the folder the map names, and the reviewer rejects a file put elsewhere. Lightlag's own catalogue and notice board were left there.

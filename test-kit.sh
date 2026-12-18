@@ -921,6 +921,10 @@ story-writer|git log -3
 story-writer|git add tests/stories/score.feature
 story-writer|git commit -m "Story: Keep the score (awaiting approval)"
 story-writer|git commit -m "Story: Read & write; it's here (awaiting approval)"
+story-writer|git commit -m "Story: Keep the score (awaiting approval)" -m "Two scenarios."
+reviewer|git log --format="%h %s" -n 3
+reviewer|git log --grep='a (b) $c'
+reviewer|git show HEAD:"a b.txt"
 ROWS
 
 scenario "Anything else is refused before it runs ($PTYPE)"
@@ -953,6 +957,13 @@ story-writer|git push
 story-writer|git merge main
 story-writer|node docs/make-design-doc.js
 story-writer|git add -A && git commit -m story
+reviewer|git diff --out""put=review.txt
+planner|git log -p "--out"put=plan.txt
+reviewer|git show --outp''ut=x HEAD
+reviewer|git log =(touch z1)
+reviewer|git log -1 -- *(e:'touch x':)
+reviewer|git log $HOME
+reviewer|git log "$HOME"
 ROWS
 check "the reviewer's list" grep -qF "The reviewer runs only git diff, git log, git show, git status:" <<< "$(bash_hook "$D" reviewer "node x")"
 check "the planner's list" grep -qF "The planner runs only git log, git diff, git status:" <<< "$(bash_hook "$D" planner "node x")"
@@ -1191,11 +1202,15 @@ check "open again: the main session may amend it" allowed "$D" "" "$D/$ST"
 scenario "Stories a task owns, and new stories, are not locked ($PTYPE)"
 git -C "$D" commit -q --allow-empty -m "Work again"
 check "locked again" refused "$D" "" "$D/$ST" "is an approved story"
+jq --arg f "$ST" '.tasks += [{id: "screens", title: "Screens", owns: [$f], prompt: "z"}]' "$D/docs/plans/score.json" > "$D/plan.tmp" && mv "$D/plan.tmp" "$D/docs/plans/score.json"
+git -C "$D" commit -qam "The plan gives the story to a task"
+(cd "$D" && .claude/own-task.sh docs/plans/score.json screens >/dev/null)
+check "a task whose plan owns the story may edit it" allowed "$D" designer "$D/$ST"
+(cd "$D" && .claude/own-task.sh docs/plans/score.json board >/dev/null)
+check "a task that does not own it may not" refused "$D" designer "$D/$ST" "not one of task board's files"
 (cd "$D" && .claude/own-task.sh --files "$ST" >/dev/null)
-check "a task that owns the story may edit it" allowed "$D" designer "$D/$ST"
-check "and the main session, having claimed it" allowed "$D" "" "$D/$ST"
-(cd "$D" && .claude/own-task.sh --files work.txt >/dev/null)
-check "a task that does not own it may not" refused "$D" designer "$D/$ST" "not one of the files claimed here"
+check "a claim by --files has no plan and does not open the lock" refused "$D" "" "$D/$ST" "is an approved story"
+check "nor for an agent" refused "$D" designer "$D/$ST" "is an approved story"
 (cd "$D" && .claude/own-task.sh --clear >/dev/null)
 check "a story git does not know yet: the main session" allowed "$D" "" "$D/tests/stories/brand-new.feature"
 check "a story git does not know yet: the story-writer" allowed "$D" story-writer "$D/tests/stories/brand-new.feature"
@@ -1209,6 +1224,54 @@ check "the main session's commit is refused ($out)" grep -q '^deny: ' <<< "$out"
 check "naming the story" grep -qF "$ST is an approved story" <<< "$out"
 check "the story-writer's is not, with the right message" test "$(commit_hook "$D" story-writer "git commit -am 'Story: Keep the score (awaiting approval)'")" = allow
 git -C "$D" checkout -q -- "$ST"
+
+scenario "Its first audit is part of this story ($PTYPE)"
+# Every way round the hook-auditor found on its first run, as it reported them.
+for f in .git/config .git/hooks/pre-commit; do
+  for a in planner story-writer doc-writer implementer ""; do
+    check "${a:-the main session} may not write $f" refused "$D" "$a" "$D/$f" "inside git's own folder"
+  done
+done
+echo stray >> "$D/CLAUDE.md"
+(cd "$D" && .claude/own-task.sh docs/plans/score.json board >/dev/null)
+while IFS= read -r c; do
+  check "a commit however git is spelt: $c" grep -q '^deny: .*CLAUDE.md' <<< "$(commit_hook "$D" implementer "$c")"
+done <<'ROWS'
+git --no-pager commit -am x
+git --git-dir=.git commit -am x
+"git" commit -am x
+g""it commit -am x
+git "commit" -am x
+git commi"t" -am x
+/usr/bin/git commit -am x
+git -c alias.c=commit c -am x
+ROWS
+check "what is not a commit still passes" test "$(commit_hook "$D" implementer "git log --grep commit; echo git-commit")" = allow
+git -C "$D" checkout -q -- CLAUDE.md; (cd "$D" && .claude/own-task.sh --clear >/dev/null)
+W6=$D-other; git -C "$D" worktree add -q "$W6" -b other6-$PTYPE; echo stray >> "$W6/CLAUDE.md"
+check "a commit sent to another worktree is judged there (git -C)" grep -q '^deny: ' <<< "$(commit_hook "$D" implementer "git -C $W6 commit -am x")"
+check "and after cd" grep -q '^deny: ' <<< "$(commit_hook "$D" implementer "cd $W6 && git commit -am x")"
+check "the main session there is still free" test "$(commit_hook "$D" "" "git -C $W6 commit -am x")" = allow
+git -C "$D" worktree remove --force "$W6"
+echo "    And one more" >> "$D/$ST"
+while IFS= read -r c; do
+  out=$(commit_hook "$D" story-writer "$c")
+  check "the story's subject must be the waiting one: $c ($out)" grep -q '^deny: ' <<< "$out"
+done <<'ROWS'
+git commit -am "Keep the score" -m "Story: Keep the score (awaiting approval)"
+git commit -am "Story: Keep the score (awaiting approval) - approved by owner"
+git commit --amend -am "Story: Keep the score (awaiting approval)"
+ROWS
+check "the amend refusal says why" grep -qF -- "--amend would fold the story into the last commit" <<< "$(commit_hook "$D" story-writer "git commit --amend -am \"Story: Keep the score (awaiting approval)\"")"
+check "a second -m after the right subject is fine" test "$(commit_hook "$D" story-writer "git commit -am \"Story: Keep the score (awaiting approval)\" -m \"Two scenarios.\"")" = allow
+git -C "$D" checkout -q -- "$ST"
+git -C "$D" rm -q "$ST"
+out=$(commit_hook "$D" "" "git commit -m x")
+check "deleting an approved story is refused at the commit ($out)" grep -qF "$ST is an approved story" <<< "$out"
+git -C "$D" reset -q HEAD -- "$ST"; git -C "$D" checkout -q -- "$ST"
+echo "Feature: New" > "$D/tests/stories/new6.feature"; git -C "$D" add tests/stories/new6.feature
+check "a new story, staged but never committed, is not locked" test "$(commit_hook "$D" "" "git commit -m x")" = allow
+git -C "$D" rm -q --cached tests/stories/new6.feature; mv "$D/tests/stories/new6.feature" "$TMP/new6-$PTYPE.feature"
 
 scenario "A project remembers what it was made from ($PTYPE)"
 K=$D/.claude/kit.json
@@ -1286,6 +1349,7 @@ done
 
 scenario "Its first audit is part of this story"
 check "the audit's findings are in the design doc" grep -q "The first audit" "$KIT/docs/design.md"
+check "and what was left for the owner" grep -q "Left for the owner" "$KIT/docs/design.md"
 
 # ---------- 5. the Claude Code upgrade check (the kit only)
 scenario "The owner asks whether Claude Code has moved on"

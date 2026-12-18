@@ -28,30 +28,38 @@ deny() {
 }
 one="one git command per call, with no pipe, redirect, &&, ;, \$(...) or backtick."
 
-# What the shell would act on is what stands outside quotes, so the command is read a
-# character at a time, as the shell would: quoted text is set aside (double quotes still run
-# $(...) and backticks, so those are refused wherever they stand), and an operator outside
-# quotes, a backslash or an unclosed quote refuses the command.
-case $cmd in *$'\n'*|*'$('*|*'`'*|*\\*) deny "$one" ;; esac
-bare= q=
+# The command is read a character at a time into the words a shell would make of it, so
+# that what is checked is what runs: quotes are taken off and their text joined to its word
+# ("--out""put" is --output). Whatever could make the shell do more than run one git command
+# refuses it: an operator or a bracket outside quotes (zsh, the shell on many machines, runs
+# code from =(...) and from glob qualifiers such as *(e:'...':)), a $ outside single quotes
+# (substitution, and words built from variables), a backtick, a backslash, a line break, an
+# unclosed quote.
+case $cmd in *$'\n'*|*$'\r'*|*'`'*|*\\*) deny "$one" ;; esac
+words=() word= has= q=
 for ((i = 0; i < ${#cmd}; i++)); do
   c=${cmd:i:1}
-  if [ -n "$q" ]; then
-    [ "$c" = "$q" ] && q=
-    continue
+  if [ "$q" = "'" ]; then
+    if [ "$c" = "'" ]; then q=; else word+=$c; fi
+  elif [ "$q" = '"' ]; then
+    case $c in '"') q= ;; '$') deny "$one" ;; *) word+=$c ;; esac
+  else
+    case $c in
+      "'"|'"') q=$c; has=1 ;;
+      ' '|$'\t') if [ -n "$has" ]; then words+=("$word"); word= has=; fi ;;
+      ';'|'&'|'|'|'<'|'>'|'('|')'|'$') deny "$one" ;;
+      *) word+=$c; has=1 ;;
+    esac
   fi
-  case $c in
-    "'"|'"') q=$c; bare+=Q ;;
-    ';'|'&'|'|'|'<'|'>') deny "$one" ;;
-    *) bare+=$c ;;
-  esac
 done
 [ -z "$q" ] || deny "$one"
+[ -z "$has" ] || words+=("$word")
 
-read -r -a words <<< "$bare"
-[ "${words[0]:-}" = git ] || deny "\"${cmd%% *}\" is not one of them."
+[ "${words[0]:-}" = git ] || deny "\"${words[0]:-}\" is not one of them."
 sub=${words[1]:-}
 case " $may " in *" $sub "*) ;; *) deny "\"git ${sub:-(nothing)}\" is not one of them." ;; esac
-# --output makes diff, log and show write a file; it is refused inside quotes too.
-case $sub:$cmd in diff:*--output*|log:*--output*|show:*--output*) deny "--output writes a file." ;; esac
+# --output makes diff, log and show write a file.
+case $sub in diff|log|show)
+  for w in "${words[@]:2}"; do case $w in --output*) deny "--output writes a file." ;; esac; done ;;
+esac
 exit 0
