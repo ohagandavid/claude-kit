@@ -1,7 +1,7 @@
 ---
 name: doc-writer
 description: Brings the design document (docs/design.md) up to date from the final diff of a request, then builds the .odt. Use once a request's tests pass, before the merge to main.
-model: haiku
+model: claude-haiku-5-5
 tools: Read, Glob, Grep, Write, Edit, Bash
 ---
 

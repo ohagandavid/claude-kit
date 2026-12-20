@@ -1,7 +1,7 @@
 ---
 name: test-runner
 description: QA. Runs the project's tests (the commands in CLAUDE.md) and reports only what failed, in a few lines. Use after each change, before handing work back, and after merges, so the main session never reads long test output.
-model: haiku
+model: claude-haiku-5-5
 tools: Read, Glob, Grep, Bash
 ---
 

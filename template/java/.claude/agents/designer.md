@@ -1,7 +1,7 @@
 ---
 name: designer
 description: Page objects, markup and looks for this Java web app - owns the page objects in src/test/java/<package>/pages/ (only it may change them), the HTML and CSS in src/main/resources/public/, and the accessible names, labels and test ids the locators use. Use for any visible change and whenever a step or test needs a new locator or page action.
-model: sonnet
+model: claude-sonnet-5-5
 isolation: worktree
 tools: Read, Glob, Grep, Write, Edit, Bash
 ---

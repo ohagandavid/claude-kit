@@ -6,8 +6,8 @@
 # A task is ready when every task in its "after" list has merged (review-swarm.sh merges).
 # Then run ./review-swarm.sh with the same plan; run swarm.sh again for the tasks that waited.
 # Settings: .claude/orchestra.env (TEST_CMD, QUICK_TEST_CMD, WORKER_BASH), and the
-# environment: WORKER_MODEL (sonnet), MAX_PARALLEL (3), MAX_TURNS (15),
-# BEST_OF_MODELS ("sonnet opus"), CLAUDE (claude).
+# environment: WORKER_MODEL (the implementer agent's model), MAX_PARALLEL (3), MAX_TURNS (15),
+# BEST_OF_MODELS (the implementer's model and the planner's), CLAUDE (claude).
 set -eu
 HERE=$(git rev-parse --show-toplevel)
 cd "$HERE"

@@ -2,8 +2,9 @@
 # PreToolUse hook for Edit, Write, MultiEdit and NotebookEdit: refuses an edit to a file the
 # agent's task doesn't own, before it happens. See .claude/orchestra.md, "One owner per file".
 #   - planner, story-writer, doc-writer: only docs/plans/, tests/stories/, docs/ (their lanes);
-#   - implementer, designer: must claim a task first (.claude/own-task.sh), then only its files,
-#     never the plan's contract;
+#   - implementer, designer, unit-tester: must claim a task first (.claude/own-task.sh), then
+#     only its files, never the plan's contract; a unit-tester only the unit test files among
+#     them (tests/unit/ in a js project, src/test/ in a Java one);
 #   - the main session and other agents: free, unless a task is claimed in that worktree;
 #   - an approved story (tests/stories/*.feature with work committed after it) is locked: only
 #     the story-writer, or a task whose plan owns the file, changes it.
@@ -88,11 +89,17 @@ fi
 
 if [ ! -f "$claim" ]; then
   case $agent in
-    implementer|designer)
+    implementer|designer|unit-tester)
       deny "Claim a task first: .claude/own-task.sh docs/plans/<task>.json <task-id> (in this worktree), or for a small change with no plan: .claude/own-task.sh --files <file>,<file>." ;;
   esac
   story_lock
   exit 0
+fi
+
+# The unit-tester writes a task's tests before its code: of the files its claim covers, only
+# the unit tests. Checked before the claim, so no claim (or --files list) widens it.
+if [ "$agent" = unit-tester ] && ! under tests/unit/ && ! under src/test/; then
+  deny "The unit-tester writes only unit tests (tests/unit/ in a js project, src/test/ in a Java one); $rel is outside them. The implementer writes the code: tell the main session what the test needs."
 fi
 
 fix="Fix the claim with .claude/own-task.sh <plan> <task-id>, or drop it with .claude/own-task.sh --clear."

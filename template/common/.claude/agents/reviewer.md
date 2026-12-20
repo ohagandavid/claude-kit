@@ -1,7 +1,8 @@
 ---
 name: reviewer
 description: Reviews a branch's diff against its story, spec and contract and CLAUDE.md - correctness, edge cases, contract and file-ownership breaches, security, user-facing text. Read-only. Use before any merge into the task branch or main.
-model: opus
+model: claude-fable-5-2
+effort: low
 tools: Read, Glob, Grep, Bash
 ---
 
