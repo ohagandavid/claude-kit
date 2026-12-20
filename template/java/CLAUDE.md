@@ -73,9 +73,12 @@ the same kind of result. The main session conducts it with a team of subagents
    owner pushes, or lifts the rule for that one push.
    The `/ship-it` skill does steps 4 to 7.
 
-Who does each step: `story-writer` (2), `planner` then `implementer`, `designer` (page
-objects), or the swarm scripts (3), `test-runner` (3, 4, 6), `reviewer` before every merge,
-`doc-writer` (5). The main session keeps steps 1, 6 to 8 and every word to the owner.
+Who does each step: `story-writer` (2), `planner`, then `unit-tester` and `implementer`,
+`designer` (page objects), or the swarm scripts (3), `test-runner` (3, 4, 6), `reviewer`
+before every merge, `doc-writer` (5), `shipper` for the commit and, on the owner's word, the
+push (8). The main session keeps steps 1 and 6, every merge, and every word to the owner.
+Each agent's model and effort are in the orchestra's table (section 8), which
+`.claude/check-agents.sh` holds to the agents.
 
 ## 1. One task = one git worktree + branch
 
@@ -203,6 +206,10 @@ jobs mean here.
   `src/test/java/__pkgpath__/steps/`.
 - `planner`: the contract also fixes the page-object methods the steps will call, and
   gives `pages/` to the designer's task.
+- `unit-tester`: a task's `<Class>Test` files in `src/test/java/` before its code, plain
+  JUnit with no browser or server, run alone with `./docker-test.sh --tests '*<Class>Test'`;
+  the hook lets it change only those `<Class>Test` files, never the steps, `pages/`,
+  `support/` or `RunStoriesTest`.
 - `implementer`: Java in `src/main/java/` and steps/tests in `src/test/java/`, never
   `pages/`; it writes each class's `<Class>Test` with the class, verifies with `./gradlew
   test --tests ...` or `-Dcucumber.filter.name=...`, then `./gradlew test` for the coverage.
@@ -213,6 +220,8 @@ jobs mean here.
   the `Coverage:` line and, when the run failed on it, the lines naming what never ran.
 - `reviewer`: section 6 is its Java checklist.
 - `doc-writer`: section 4.
+- `shipper`: the commit, and the push on the owner's word; a Java project has no artifact.
+- No `screen-describer`: a Java project has no screen pictures (its table row says so).
 
 ## 8. The orchestra
 

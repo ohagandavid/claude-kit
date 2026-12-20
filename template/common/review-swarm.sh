@@ -3,7 +3,7 @@
 #   ./review-swarm.sh docs/plans/<task>.json [task-id ...]
 # For each finished swarm/<task-id> branch (or the racers of a --best-of run):
 #   1. files outside the task's "owns", or in the contract: rejected, no model asked;
-#   2. a headless reviewer (REVIEW_MODEL, opus) reads the diff against the spec: JSON verdict;
+#   2. a headless reviewer (REVIEW_MODEL, the reviewer agent's model) reads the diff against the spec: JSON verdict;
 #   3. approved: merged without committing, the full tests (TEST_CMD) run, and it is committed
 #      as "Swarm merge: <task-id>" only if they pass; otherwise the merge is undone.
 # A rejection goes back to a worker in the branch's worktree, at most MAX_REVIEWS (2) times;

@@ -1,7 +1,7 @@
 ---
 name: designer
 description: Looks, layout and screens for this browser app - CSS and markup within its task, screen stories with "the screen shows" claims, reading screen diffs and deciding what to accept. Use for any visible change, and whenever the screen checks report changed screens.
-model: sonnet
+model: claude-sonnet-5-5
 isolation: worktree
 tools: Read, Glob, Grep, Write, Edit, Bash
 ---

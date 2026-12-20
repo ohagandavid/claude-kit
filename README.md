@@ -30,22 +30,29 @@ Every new project comes with its Claude Code setup filled in, so the main sessio
 a team instead of doing everything itself (`.claude/orchestra.md` is the conductor's guide,
 imported by `CLAUDE.md`):
 
-| Agent | Model | Job |
-| --- | --- | --- |
-| `story-writer` | Sonnet | The Gherkin story, then stops for the owner's OK |
-| `planner` | Opus | The architect: spec, contract (shared names, ids, data shapes) and task graph, every file with one owner |
-| `implementer` | Sonnet | One task, in its own worktree, only the files it owns, at most 3 tries |
-| `designer` | Sonnet | Looks and screens (js); the page objects, which only it changes (java) |
-| `test-runner` | Haiku | QA: runs the tests, reports only failures |
-| `reviewer` | Opus | Reads each diff against story and contract; JSON verdict; never edits |
-| `doc-writer` | Haiku | The design document from the final diff |
+| Agent | Model | Effort | Job |
+| --- | --- | --- | --- |
+| `story-writer` | Fable 5.2 | | The Gherkin story, then stops for the owner's OK |
+| `planner` | Opus 5.5 | | The architect: spec, contract (shared names, ids, data shapes) and task graph, every file with one owner |
+| `unit-tester` | Sonnet 5.5 | | A task's unit tests, one per rule, before its code; may change only unit test files |
+| `implementer` | Sonnet 5.5 | | One task, in its own worktree, only the files it owns, at most 3 tries |
+| `designer` | Sonnet 5.5 | | Looks and screens (js); the page objects, which only it changes (java) |
+| `test-runner` | Haiku 5.5 | | QA: runs the tests, reports only failures |
+| `screen-describer` | Haiku 5.5 | low | What changed on each changed screen, from its diff picture (js) |
+| `reviewer` | Fable 5.2 | low | Reads each diff against story and contract; JSON verdict; never edits |
+| `doc-writer` | Haiku 5.5 | | The design document from the final diff |
+| `shipper` | Haiku 5.5 | low | The commit, the artifact's files, and the push only on the owner's quoted word |
+
+Each agent's file names its full model id and effort, the orchestra's table lists the same,
+and `.claude/check-agents.sh` fails every test run in which the two disagree, so a job is
+moved in both places or not at all.
 
 For bigger requests, `./swarm.sh docs/plans/<task>.json` runs the plan's ready tasks side by
-side as headless `claude -p` workers (Sonnet, 3 at once, 15 turns, each in a worktree on
+side as headless `claude -p` workers (the implementer's model, 3 at once, 15 turns, each in a worktree on
 `swarm/<task-id>`), and `./review-swarm.sh` gates them: files outside a task's ownership are
-rejected without asking a model, an Opus reviewer gives a JSON verdict, approved branches are
+rejected without asking a model, a reviewer on the reviewer's model gives a JSON verdict, approved branches are
 merged one at a time with the full tests run before the merge is committed, and rejections
-go back to the worker at most twice. `--best-of 2` races a stubborn task on Sonnet and Opus.
+go back to the worker at most twice. `--best-of 2` races a stubborn task on the implementer's and the planner's models.
 Nothing resets, force-deletes or pushes.
 
 Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Write before it happens: an implementer or designer claims its task (`.claude/own-task.sh <plan> <task-id>`, or `--files a,b`) and may then edit only that task's files, never the contract; the planner keeps to `docs/plans/`, the story-writer to `tests/stories/`, the doc-writer to `docs/`; swarm workers are claimed by `swarm.sh`; the main session is free unless it claims a task.
@@ -160,6 +167,15 @@ Every new project unit-tests its code, and a full run fails below 100% coverage.
 | A narrowed run | `--story` or `UNIT_TESTS`: measured only with `--coverage`, marked as narrowed, never held. `--quick --coverage` holds the 100% without the photographs; `--plan` lists a run's stages | `--tests` or `-Dcucumber.filter.name`: neither measured nor held |
 
 Both placeholder apps start at 100%. The Java `App` gave its choice of port a method of its own (`port(args, env)`) and `main` a body a test can call (`run`), so that every line and branch of it runs in `AppTest`. The page's own script in a Java project runs in the browser, where JaCoCo does not measure; the stories play it. Each design document gives the last full run's coverage (`{{coverage}}`).
+
+## Five things from Lightlag
+
+The weekly sync check compares Lightlag with the template. Its first run found five things
+Lightlag had that new projects lacked, all now in the kit: a model and effort for every job,
+held to the orchestra's table by `.claude/check-agents.sh`; three more agents (`unit-tester`,
+`screen-describer`, `shipper`); the stories `two-browsers` and `docker-packages` in js
+projects; `UNIT_TESTS` passed into the js test container; and every font loaded before a
+story's first frame.
 
 ## Adding a project type
 

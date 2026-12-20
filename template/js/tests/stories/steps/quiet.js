@@ -21,12 +21,16 @@ function run(world, args, { tty = false, env = {} } = {}) {
   world.out = plain(r.stdout + r.stderr); world.code = r.status; world.lines = world.out.split('\n').filter(l => l.trim());
   return world.out;
 }
-function fixtures(world, tags) {
-  // a local npm install, or the copy on PATH (the Docker image keeps its packages in /opt/app)
+// cucumber-js from a local npm install, or the copy on PATH (the Docker image keeps its packages
+// in /opt/app, outside the work tree, with their .bin on PATH)
+function cucumberBin() {
   const local = path.join(ROOT, 'node_modules', '.bin', 'cucumber-js');
+  return fs.existsSync(local) ? local : 'cucumber-js';
+}
+function fixtures(world, tags) {
   const env = { ...process.env, TEST_QUIET: '1', TEST_STAGE: 'Checks' };
   delete env.NODE_V8_COVERAGE; // a run that measures coverage counts its own tests, not the fixtures'
-  const r = spawnSync(fs.existsSync(local) ? local : 'cucumber-js', ['-c', 'tests/fixtures/quiet/cucumber.js', '--tags', tags],
+  const r = spawnSync(cucumberBin(), ['-c', 'tests/fixtures/quiet/cucumber.js', '--tags', tags],
     { cwd: ROOT, env, encoding: 'utf8', timeout: 50000 });
   world.out = plain(r.stdout + r.stderr); world.code = r.status; world.lines = world.out.split('\n').filter(l => l.trim());
 }
@@ -93,4 +97,4 @@ Then('tests\\/out\\/stories.html reports every story', function () {
   assert.ok(fs.readFileSync(path.join(this.scratch, 'stories.html'), 'utf8').includes(ONE));
 });
 
-module.exports = { run, ONE };
+module.exports = { cucumberBin, run, ONE };

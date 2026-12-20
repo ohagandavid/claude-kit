@@ -4,6 +4,14 @@
 die() { echo "$*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq is needed (apt install jq)."
 
+# The model an agent's file names (its front matter's model:), or the fallback when the file
+# or the line is missing.
+agent_model() {
+  local m
+  m=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && /^---$/ { exit } /^model:/ { sub(/^model:[ \t]*/, ""); sub(/[ \t\r]+$/, ""); print; exit }' "$HERE/.claude/agents/$1.md" 2>/dev/null)
+  printf '%s' "${m:-$2}"
+}
+
 # Settings: the environment wins over .claude/orchestra.env, which wins over these defaults.
 swarm_settings() {
   local line key
@@ -15,8 +23,12 @@ swarm_settings() {
     done < "$HERE/.claude/orchestra.env"
   fi
   : "${TEST_CMD:=./run-tests.sh}" "${QUICK_TEST_CMD:=$TEST_CMD}" "${WORKER_BASH:=}"
-  : "${WORKER_MODEL:=sonnet}" "${REVIEW_MODEL:=opus}" "${MAX_PARALLEL:=3}" "${MAX_TURNS:=15}"
-  : "${MAX_REVIEWS:=2}" "${BEST_OF_MODELS:=sonnet opus}" "${CLAUDE:=claude}" "${GH:=gh}"
+  # The models follow the agents' files (and so the orchestra's table, which check-agents.sh
+  # holds to them): a worker is an implementer, the reviewer the reviewer, and a race puts the
+  # implementer's model against the planner's.
+  : "${WORKER_MODEL:=$(agent_model implementer sonnet)}" "${REVIEW_MODEL:=$(agent_model reviewer opus)}"
+  : "${BEST_OF_MODELS:=$(agent_model implementer sonnet) $(agent_model planner opus)}"
+  : "${MAX_PARALLEL:=3}" "${MAX_TURNS:=15}" "${MAX_REVIEWS:=2}" "${CLAUDE:=claude}" "${GH:=gh}"
   OUT=$HERE/tests/out/swarm
 }
 swarm_settings

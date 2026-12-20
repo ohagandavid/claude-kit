@@ -1,7 +1,7 @@
 ---
 name: planner
 description: The architect. Use after the owner approves a story and before any code - turns the story into a spec with a contract (shared names, element ids, data shapes), a task graph where every file has one owner, and the few files each task should read. Writes only docs/plans/.
-model: opus
+model: claude-opus-5-5
 tools: Read, Glob, Grep, Write, Edit, Bash
 ---
 

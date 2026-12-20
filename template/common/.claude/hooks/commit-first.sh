@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stop and SubagentStop hook: an implementer or designer subagent, or any session whose
+# Stop and SubagentStop hook: an implementer, designer or unit-tester subagent, or any session whose
 # worktree has a claimed task (a swarm worker), may not finish with uncommitted work.
 # swarm.sh counts a worker with no commit as failed, and in-session work is merged from
 # the branch, so an uncommitted change is lost work. It holds an agent back once: when
@@ -14,7 +14,7 @@ top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || exit 0
 [ -f "$top/.claude/hooks/own-files.sh" ] || exit 0
 
 case $agent in
-  implementer|designer) ;;
+  implementer|designer|unit-tester) ;;
   *) claim=$(cd "$top" && realpath -m "$(git rev-parse --git-path orchestra-task)")
      [ -f "$claim" ] || exit 0 ;;
 esac

@@ -11,6 +11,13 @@
 # dependencies and the Java 21 toolchain download once. Results land in build/, owned by you.
 set -eu
 cd "$(dirname "$0")"
+CMD=(./gradlew test --console=plain "$@"); [ $# -gt 0 ] && [[ $1 != -* ]] && CMD=("$@")
+# A model for every job: before a test run (and before anything is pulled), the agents and the
+# orchestra's table must agree. .claude/check-agents.sh says what differs and which two files
+# to change together.
+if [ "${CMD[0]}" = ./gradlew ] && [ -f .claude/check-agents.sh ]; then
+  bash .claude/check-agents.sh || exit 1
+fi
 PW=$(sed -nE 's/^val playwrightVersion = "([^"]+)".*/\1/p' build.gradle.kts)
 [ -n "$PW" ] || { echo "No playwrightVersion line in build.gradle.kts" >&2; exit 2; }
 IMAGE=mcr.microsoft.com/playwright/java:v$PW-noble
@@ -19,7 +26,6 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   docker pull -q "$IMAGE" >&2
 fi
 CACHE=${GRADLE_CACHE:-$HOME/.cache/__project__-gradle}; mkdir -p "$CACHE"
-CMD=(./gradlew test --console=plain "$@"); [ $# -gt 0 ] && [[ $1 != -* ]] && CMD=("$@")
 TTY=; [ -t 1 ] && TTY=-t
 # --no-daemon: the container goes when the run ends, so a daemon would only cost memory.
 # --network=host: runs in several worktrees share the Gradle cache, and Gradle hands a cache

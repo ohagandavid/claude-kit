@@ -5,19 +5,34 @@ the owner, makes the decisions the owner must see, and hands the work to subagen
 (`.claude/agents/`) and, for bigger requests, to the swarm scripts. It does little of the
 writing itself, so its context stays small and each job runs on the model that suits it.
 
-| Agent | Model | Takes |
-| --- | --- | --- |
-| `story-writer` | Sonnet | Step 2: the Gherkin story, committed alone, then stops for the owner's OK |
-| `planner` | Opus | After the OK: the architect's spec and contract, and the task graph (`docs/plans/<task>.md` and `.json`) |
-| `implementer` | Sonnet | One task each, in its own worktree, only the files the task owns |
-| `designer` | Sonnet | Visible changes and screens (where the project type has one) |
-| `test-runner` | Haiku | QA: every test run, reported as a few lines |
-| `reviewer` | Opus | Every diff before it merges: a JSON verdict, never edits |
-| `doc-writer` | Haiku | The design document, from the final diff |
+| Agent | Model | Effort | Takes |
+| --- | --- | --- | --- |
+| `story-writer` | `claude-fable-5-2` | | Step 2: the Gherkin story, committed alone, then stops for the owner's OK |
+| `planner` | `claude-opus-5-5` | | Step 3: the architect's spec and contract, and the task graph (`docs/plans/<task>.md` and `.json`) |
+| `unit-tester` | `claude-sonnet-5-5` | | Step 4: a task's unit tests, one per rule, before its code, in its own worktree |
+| `implementer` | `claude-sonnet-5-5` | | Step 5: one task each, in its own worktree, only the files the task owns |
+| `designer` | `claude-sonnet-5-5` | | Step 5: visible changes and screens (where the project type has one) |
+| `test-runner` | `claude-haiku-5-5` | | QA: every test run, reported as a few lines |
+| `screen-describer` | `claude-haiku-5-5` | low | Step 7: what changed on each changed screen, from its diff picture (where the project type has one) |
+| `reviewer` | `claude-fable-5-2` | low | Step 8: every diff before it merges, a JSON verdict, never edits |
+| `doc-writer` | `claude-haiku-5-5` | | Step 9: the design document, from the final diff |
+| `shipper` | `claude-haiku-5-5` | low | Step 10: the commit, the artifact's files, and the push on the owner's word |
 
-Opus thinks where a mistake is expensive (the plan, the review); Sonnet writes; Haiku
-does the high-volume, low-judgement work. Ask for a different model only when a job
-calls for it (`model:` in the agent file, or the script settings below).
+The coordinating (the plan's summary, the briefs, checking what comes back, merging, and
+every word to the owner) stays with the main session, on whatever model the owner runs it.
+Opus plans, where a mistake is the most expensive; Fable writes the story and reviews; Sonnet
+writes the tests and the code; Haiku does the high-volume, low-judgement work.
+
+- **Start each agent by name** with the Agent tool (`subagent_type: "unit-tester"`): its file
+  names its model and effort, so handing a job over is what puts it on them. If a session
+  doesn't offer an agent by name, start a general-purpose one with the table's model and
+  effort, and tell it to read CLAUDE.md and then follow `.claude/agents/<name>.md`.
+- **A session already on a job's model** may do that job itself, except a job with an effort
+  of its own: that one always goes to its agent. No session changes its own model or effort
+  to fit this table; the main session's are the owner's to set.
+- **To move a job** to another model or effort, change the agent's file and this table
+  together: `.claude/check-agents.sh` holds the two to each other (full model ids only, such
+  as `claude-sonnet-5-5`), and every test run calls it before the tests start.
 
 ## A request, step by step
 
@@ -26,7 +41,10 @@ calls for it (`model:` in the agent file, or the script settings below).
    choices it lists, and **wait for their OK**. Nothing else starts before it.
 3. **Plan**: hand the approved story to `planner`. Read its summary. Tell the owner about
    any risk it raises; otherwise carry on. Commit the plan on the task branch.
-4. **Build**, one of two ways:
+4. **Unit tests**: for each task that owns code, a `unit-tester` writes the task's unit
+   tests first, in its own worktree; they fail until the code exists. Merge its branch into
+   the task branch, so the implementer's worktree starts with the tests.
+5. **Build**, one of two ways:
    - **In the session** (one to three tasks, or tasks that must go in order): start an
      `implementer` (or `designer`) per task with the task's entry from the plan: its
      prompt, `owns`, `reads`, and the spec. Tasks with no `after` between them can run at
@@ -34,17 +52,24 @@ calls for it (`model:` in the agent file, or the script settings below).
      one at a time, after `reviewer` approves it and `test-runner` passes it.
    - **Swarmed** (several independent tasks, or work the owner wants done unattended):
      `./swarm.sh docs/plans/<task>.json` starts a headless worker per ready task, then
-     `./review-swarm.sh docs/plans/<task>.json` checks ownership, has an Opus reviewer read
-     each diff, merges the approved ones one at a time with the full tests, and sends
-     rejections back. Repeat both while tasks wait on others. Read only their summary lines.
-5. **Check**: `test-runner` with the full run, which includes the coverage (it fails below
-   100%); `reviewer` on the whole branch against the story.
-6. **Document**: `doc-writer` updates the design document.
-7. **Ship**: the rest of the workflow (merge to main locally, artifact where there is
-   one), and **never push without the owner's say-so**.
+     `./review-swarm.sh docs/plans/<task>.json` checks ownership, has a reviewer on the
+     reviewer's model read each diff, merges the approved ones one at a time with the full
+     tests, and sends rejections back. Repeat both while tasks wait on others. Read only
+     their summary lines. A swarm worker writes its unit tests with its code (step 4 is for
+     work in the session).
+6. **Full run**: `test-runner` with the full run, which includes the coverage (it fails below
+   100%); a failure goes back to the task's `implementer`.
+7. **Changed screens**: when the run reports changed or new screens, hand their names and a
+   line on what the task meant to change to `screen-describer`, and decide from its words
+   which to accept (`--accept` is yours, never an agent's).
+8. **Review**: `reviewer` on the whole branch against the story.
+9. **Document**: `doc-writer` updates the design document.
+10. **Ship**: `shipper` commits what is left and gathers the artifact's files; you merge to
+   main locally and publish the artifact, and **never push without the owner's say-so**: when
+   they give it, hand the push to `shipper` with their own words.
 
-A small change (one file, obvious) needs no plan: story, then one `implementer`, then
-`test-runner` and `reviewer`.
+A small change (one file, obvious) needs no plan: story, then one `implementer` (it writes
+the unit tests with the code), then `test-runner` and `reviewer`.
 
 ## Rules every player keeps
 
@@ -52,10 +77,11 @@ A small change (one file, obvious) needs no plan: story, then one `implementer`,
   it changed tells the main session, which asks `planner` (and the owner, if the story changes).
 - **One owner per file.** A task changes only the files in its `owns`, and a hook
   (`.claude/hooks/own-files.sh`) holds every agent to it before each Edit or Write:
-  - an `implementer` or `designer` first claims its task in its worktree,
+  - an `implementer`, `designer` or `unit-tester` first claims its task in its worktree,
     `.claude/own-task.sh docs/plans/<task>.json <task-id>` (or `--files a,b` for a change
     with no plan); until then its edits are refused, and afterwards any file the task
-    doesn't own, or the contract, is refused with the reason;
+    doesn't own, or the contract, is refused with the reason; a `unit-tester` may change
+    only the task's unit test files (`tests/unit/` in js, the `<Class>Test` files in Java);
   - `planner` edits only `docs/plans/`, `story-writer` only `tests/stories/`, `doc-writer`
     only `docs/`;
   - `swarm.sh` makes each worker's claim before it starts;
@@ -76,10 +102,10 @@ A small change (one file, obvious) needs no plan: story, then one `implementer`,
   and `status` for the reviewer, `log`, `diff` and `status` for the planner, `status`, `log`,
   `add` and `commit` for the story-writer. One command per call, no pipe, redirect, `&&` or
   `;`. (The commands listed in an agent's `tools:` limit nothing in Claude Code; the hook does.)
-- **Subagent worktrees start from here.** The settings (`worktree.baseRef: "head"`) start an
-  `implementer`'s or `designer`'s worktree from the session's last commit, so it has the story
+- **Subagent worktrees start from here.** The settings (`worktree.baseRef: "head"`) start a
+  `unit-tester`'s, `implementer`'s or `designer`'s worktree from the session's last commit, so it has the story
   and the plan whether or not they were pushed. Commit the plan before you start one.
-- **Commit before you finish.** An `implementer` or `designer`, or a session with a claimed
+- **Commit before you finish.** A `unit-tester`, `implementer` or `designer`, or a session with a claimed
   task (a swarm worker), that tries to stop with uncommitted changes is sent back once to
   commit them (`.claude/hooks/commit-first.sh`).
 - **Where am I?** Each session starts with a few lines from `.claude/hooks/status.sh`: the
@@ -99,7 +125,7 @@ A small change (one file, obvious) needs no plan: story, then one `implementer`,
   failure still there after the 3 tries goes to `reviewer` with `test-runner`'s report
   (and its probable file) for a second opinion, before you ask the owner.
 - **Stubborn task?** After its retries, `./swarm.sh --best-of 2 docs/plans/<task>.json
-  <task-id>` races it on Sonnet and Opus; `review-swarm.sh` keeps the first that passes.
+  <task-id>` races it on the implementer's model and the planner's; `review-swarm.sh` keeps the first that passes.
 - **Nothing destructive.** No agent or script resets, force-deletes, rewrites or pushes a
   branch. Losers of a race keep their branch for the owner to delete.
 
@@ -123,7 +149,8 @@ it), and updates rather than duplicates when run again.
 
 `.claude/orchestra.env` holds the project's test commands (`TEST_CMD`, `QUICK_TEST_CMD`)
 and what a headless worker may run (`WORKER_BASH`). The environment overrides these and
-the defaults: `WORKER_MODEL=sonnet`, `REVIEW_MODEL=opus`, `MAX_PARALLEL=3`,
-`MAX_TURNS=15`, `MAX_REVIEWS=2`, `BEST_OF_MODELS="sonnet opus"`. Each worker's result
+the defaults, which follow the table above: `WORKER_MODEL` (the implementer's model),
+`REVIEW_MODEL` (the reviewer's), `BEST_OF_MODELS` (the implementer's and the planner's),
+`MAX_PARALLEL=3`, `MAX_TURNS=15`, `MAX_REVIEWS=2`. Each worker's result
 and cost are in `tests/out/swarm/<task-id>.json`, review reasons in `<task-id>.review`.
 Worktrees go beside this one (`../<folder>-swarm-<task-id>`), on branches `swarm/<task-id>`.

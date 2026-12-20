@@ -92,7 +92,7 @@ check "common refused" test $rc -ne 0 -a ! -e "$TMP/common"
 scenario "The new project comes with its orchestra of subagents"
 A=$TMP/shop/.claude/agents
 field() { awk -v k="$2" 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } index($0, k ": ") == 1 { sub(/^[^:]*: /, ""); print }' "$1"; }
-for row in planner:opus story-writer:sonnet implementer:sonnet designer:sonnet test-runner:haiku reviewer:opus doc-writer:haiku; do
+for row in planner:claude-opus-5-5 story-writer:claude-fable-5-2 unit-tester:claude-sonnet-5-5 implementer:claude-sonnet-5-5 designer:claude-sonnet-5-5 test-runner:claude-haiku-5-5 screen-describer:claude-haiku-5-5 reviewer:claude-fable-5-2 doc-writer:claude-haiku-5-5 shipper:claude-haiku-5-5; do
   a=${row%%:*} m=${row#*:}
   check "$a exists" test -f "$A/$a.md"
   check "$a name" test "$(field "$A/$a.md" name)" = "$a"
@@ -101,7 +101,7 @@ for row in planner:opus story-writer:sonnet implementer:sonnet designer:sonnet t
   check "$a tools" test -n "$(field "$A/$a.md" tools)"
   check "$a has instructions" test "$(awk 'f > 1; /^---$/ { f++ }' "$A/$a.md" | wc -l)" -gt 5
 done
-check "exactly seven agents" test "$(ls "$A" | wc -l)" -eq 7
+check "exactly ten agents" test "$(ls "$A" | wc -l)" -eq 10
 check "implementer isolation: worktree" test "$(field "$A/implementer.md" isolation)" = worktree
 check "reviewer cannot write" bash -c "! grep -qE '\b(Write|Edit)\b' <<< '$(field "$A/reviewer.md" tools)'"
 check "reviewer's commands are held by the hook" has "$A/reviewer.md" ".claude/hooks/agent-bash.sh"
@@ -192,7 +192,7 @@ check "c waits for a" grep -q 'waiting: c (after a)' <<< "$out"
 check "c not started" bash -c "! git -C '$D' show-ref -q refs/heads/swarm/c"
 check "branches from the task branch" test "$(git -C "$D" merge-base feature swarm/a)" = "$(git -C "$D" rev-parse feature)"
 check "worker committed" test "$(git -C "$D" rev-list --count feature..swarm/a)" -eq 1
-check "two workers, both sonnet" test "$(grep -c ' sonnet  ' "$FAKE/log")" -eq 2
+check "two workers, both sonnet" test "$(grep -c ' claude-sonnet-5-5  ' "$FAKE/log")" -eq 2
 check "workers ran at once" awk 'NR == 1 || $1 < lo { lo = $1 } $1 > hi { hi = $1 } END { exit !(hi - lo < 1) }' "$FAKE/log"
 check "15 turns" grep -q -- '--max-turns 15' "$FAKE/log"
 check "headless JSON" grep -q -- '--output-format json' "$FAKE/log"
@@ -223,8 +223,8 @@ check "exits 0 ($out)" test $rc -eq 0
 check "a merged with its own commit" git -C "$D" log --format=%s feature --grep='^Swarm merge: a$'
 check "b merged after one rework" git -C "$D" log --format=%s feature --grep='^Swarm merge: b$'
 check "b was rejected once" grep -q 'rejected (1): b' <<< "$out"
-check "rework on sonnet" grep -q 'rework: b on sonnet' <<< "$out"
-check "reviewer on opus" test "$(grep -c ' opus review ' "$FAKE/log")" -eq 3
+check "rework on sonnet" grep -q 'rework: b on claude-sonnet-5-5' <<< "$out"
+check "reviewer on the reviewer's model" test "$(grep -c ' claude-fable-5-2 review ' "$FAKE/log")" -eq 3
 check "merged branches removed" bash -c "! git -C '$D' show-ref -q refs/heads/swarm/a && ! git -C '$D' show-ref -q refs/heads/swarm/b"
 check "merged worktrees removed" test ! -d "$D-swarm-a" -a ! -d "$D-swarm-b"
 check "merges are real merges" test "$(git -C "$D" rev-list --merges --count main..feature)" -eq 2
@@ -285,23 +285,23 @@ check "a worker out of turns shows as stopped" grep -qE '^stopped +b ' <<< "$out
 
 scenario "A stubborn task can be raced"
 D=$(newproj race <<< "$plan3")
-echo badtest-sonnet > "$FAKE/work-a"
+echo badtest-claude-sonnet-5-5 > "$FAKE/work-a"
 out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json a 2>&1)
-check "two racers" test -d "$D-swarm-a-sonnet" -a -d "$D-swarm-a-opus"
-check "one on sonnet, one on opus" grep -q 'start: a-sonnet on sonnet' <<< "$out"
-check "opus racer" grep -q 'start: a-opus on opus' <<< "$out"
+check "two racers" test -d "$D-swarm-a-claude-sonnet-5-5" -a -d "$D-swarm-a-claude-opus-5-5"
+check "one on sonnet, one on opus" grep -q 'start: a-claude-sonnet-5-5 on claude-sonnet-5-5' <<< "$out"
+check "opus racer" grep -q 'start: a-claude-opus-5-5 on claude-opus-5-5' <<< "$out"
 out=$(cd "$D" && MAX_REVIEWS=0 ./review-swarm.sh docs/plans/feature.json 2>&1)
 check "the passing racer merged" git -C "$D" log --format=%b --grep='^Swarm merge: a$' feature
-check "it was the opus one" bash -c "git -C '$D' log -1 --format=%b --grep='^Swarm merge: a$' feature | grep -q 'swarm/a-opus'"
-check "loser's worktree removed" test ! -d "$D-swarm-a-sonnet"
-check "loser's branch kept" git -C "$D" show-ref -q refs/heads/swarm/a-sonnet
+check "it was the opus one" bash -c "git -C '$D' log -1 --format=%b --grep='^Swarm merge: a$' feature | grep -q 'swarm/a-claude-opus-5-5'"
+check "loser's worktree removed" test ! -d "$D-swarm-a-claude-sonnet-5-5"
+check "loser's branch kept" git -C "$D" show-ref -q refs/heads/swarm/a-claude-sonnet-5-5
 
 # ---------- Wiring ----------
 scenario "CLAUDE.md tells the main session how to conduct"
 C=$TMP/shop/CLAUDE.md O=$TMP/shop/.claude/orchestra.md
 check "imports the conductor's guide" grep -qx '@.claude/orchestra.md' "$C"
 check "conductor" has "$O" "The main session (the one the owner talks to) is the conductor"
-for a in story-writer planner implementer designer test-runner reviewer doc-writer; do check "names $a" has "$O" "\`$a\`"; done
+for a in story-writer planner unit-tester implementer designer test-runner screen-describer reviewer doc-writer shipper; do check "names $a" has "$O" "\`$a\`"; done
 check "step per agent" has "$C" "Who does each step"
 check "subagents or swarm" has "$O" "**In the session**"
 check "swarm" has "$O" "**Swarmed**"
@@ -380,12 +380,13 @@ check "a Java keyword becomes a legal package" grep -qx 'package new_.class_;' "
 scenario "The project comes with the same seven agents as the JS type"
 JS=$TMP/orchestra-demo-js; init --type js "$JS" "Orchestra Demo" >/dev/null 2>&1
 JA=$J/.claude/agents
-check "same agent files" test "$(ls "$JA")" = "$(ls "$JS/.claude/agents")"
-for a in $(ls "$JS/.claude/agents"); do
+# the js type's screen-describer is the one agent a Java project lacks: it has no screen pictures
+check "same agent files" test "$(ls "$JA")" = "$(ls "$JS/.claude/agents" | grep -vx screen-describer.md)"
+for a in $(ls "$JS/.claude/agents" | grep -vx screen-describer.md); do
   check "${a%.md}: same name" test "$(field "$JA/$a" name)" = "$(field "$JS/.claude/agents/$a" name)"
   check "${a%.md}: same model" test "$(field "$JA/$a" model)" = "$(field "$JS/.claude/agents/$a" model)"
 done
-for a in planner story-writer implementer test-runner reviewer doc-writer; do
+for a in planner story-writer unit-tester implementer test-runner reviewer doc-writer shipper; do
   check "$a: the shared file, unchanged" cmp "$JA/$a.md" "$JS/.claude/agents/$a.md"
 done
 check "designer owns the page objects" has "$JA/designer.md" "The page objects are yours alone"
@@ -427,7 +428,7 @@ check "quick run is the test container" grep -qx 'QUICK_TEST_CMD="./docker-test.
 check "workers may run the test container only" grep -qx 'WORKER_BASH="Bash(./docker-test.sh:\*)"' "$E"
 check "review checklist in CLAUDE.md" has "$C" "## 6. Review checklist"
 for w in 'Thread.sleep' 'XPath' 'an empty test' 'fixed test user'; do check "checklist: $w" bash -c "sed -n '/## 6. Review checklist/,/## 7/p' '$C' | grep -qF '$w'"; done
-check "env and checklist are all that differ in .claude/ besides the designer and settings" bash -c "diff -rq '$J/.claude' '$JS/.claude' | grep -vE 'orchestra.env|designer.md|settings.json|js-syntax.sh|java-compile.sh|kit.json' | grep -q . && exit 1 || exit 0"
+check "env and checklist are all that differ in .claude/ besides the designer and settings" bash -c "diff -rq '$J/.claude' '$JS/.claude' | grep -vE 'orchestra.env|designer.md|screen-describer.md|settings.json|js-syntax.sh|java-compile.sh|kit.json' | grep -q . && exit 1 || exit 0"
 
 scenario "Swarm a request across parallel workers (Java)"
 D=$(PTYPE=java newproj jsw <<< "$plan3")
@@ -437,7 +438,7 @@ check "exits 0 ($out)" test $rc -eq 0
 check "a worktree per ready task" test -d "$D-swarm-a" -a -d "$D-swarm-b"
 check "on swarm/<task-id>" git -C "$D" show-ref -q refs/heads/swarm/a
 check "c waits for a" grep -q 'waiting: c (after a)' <<< "$out"
-check "sonnet workers" test "$(grep -c ' sonnet  ' "$FAKE/log")" -eq 2
+check "sonnet workers" test "$(grep -c ' claude-sonnet-5-5  ' "$FAKE/log")" -eq 2
 check "at once" awk 'NR == 1 || $1 < lo { lo = $1 } $1 > hi { hi = $1 } END { exit !(hi - lo < 1) }' "$FAKE/log"
 check "15 turns" grep -q -- '--max-turns 15' "$FAKE/log"
 check "may run the test container" grep -qF 'Bash(./docker-test.sh:*)' "$FAKE/log"
@@ -450,12 +451,12 @@ check "told to commit" grep -qF 'Commit your work before you finish' "$FAKE/log"
 check "results and cost logged" jq -e '.total_cost_usd' "$D/tests/out/swarm/a.json"
 check "swarm logs ignored by git" test -z "$(git -C "$D" status --porcelain)"
 D=$(PTYPE=java newproj jrace <<< "$plan3")
-echo badtest-sonnet > "$FAKE/work-a"
+echo badtest-claude-sonnet-5-5 > "$FAKE/work-a"
 out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json a 2>&1)
-check "raced on sonnet" grep -q 'start: a-sonnet on sonnet' <<< "$out"
-check "and opus" grep -q 'start: a-opus on opus' <<< "$out"
+check "raced on sonnet" grep -q 'start: a-claude-sonnet-5-5 on claude-sonnet-5-5' <<< "$out"
+check "and opus" grep -q 'start: a-claude-opus-5-5 on claude-opus-5-5' <<< "$out"
 out=$(cd "$D" && MAX_REVIEWS=0 ./review-swarm.sh docs/plans/feature.json 2>&1)
-check "the one that passes wins" bash -c "git -C '$D' log -1 --format=%b --grep='^Swarm merge: a$' feature | grep -q 'swarm/a-opus'"
+check "the one that passes wins" bash -c "git -C '$D' log -1 --format=%b --grep='^Swarm merge: a$' feature | grep -q 'swarm/a-claude-opus-5-5'"
 
 scenario "Review and merge the swarm (Java)"
 D=$(PTYPE=java newproj jrev <<< "$plan3")
@@ -464,8 +465,8 @@ echo stray > "$FAKE/work-a"; echo reject > "$FAKE/review-b"
 out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1); rc=$?
 check "stray branch rejected without a model" grep -q 'Round 1: Changed files the task does not own' "$D/tests/out/swarm/a.review"
 check "stray branch merged after the fix" git -C "$D" log --format=%s feature --grep='^Swarm merge: a$'
-check "reviewer on opus" grep -q ' opus review ' "$FAKE/log"
-check "reviewer reads the Java checklist" bash -c "awk '/ opus review /{print \$5}' '$FAKE/log' | tail -n1 | xargs -I{} grep -q 'Review checklist' {}/CLAUDE.md"
+check "reviewer on the reviewer's model" grep -q ' claude-fable-5-2 review ' "$FAKE/log"
+check "reviewer reads the Java checklist" bash -c "awk '/ claude-fable-5-2 review /{print \$5}' '$FAKE/log' | tail -n1 | xargs -I{} grep -q 'Review checklist' {}/CLAUDE.md"
 check "two review rounds, then left" test "$(grep -c '^rework: b' <<< "$out")" -eq 2
 check "left for the owner" grep -q 'left for the owner: swarm/b' <<< "$out"
 check "its worktree kept" test -d "$D-swarm-b"
@@ -484,7 +485,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -695,7 +696,7 @@ git -C "$D" add -A && git -C "$D" commit -qm "publish plan"
 scenario "The swarm reports to the issues"
 ghreset
 out=$(cd "$D" && ./swarm.sh docs/plans/feature.json board 2>&1)
-check "started comment on board's issue" grep -q '^issue comment 100 --repo david/shop --body-file -.*Started: a sonnet worker on branch `swarm/board`.*not pushed' "$GHLOG"
+check "started comment on board's issue" grep -q '^issue comment 100 --repo david/shop --body-file -.*Started: a claude-sonnet-5-5 worker on branch `swarm/board`.*not pushed' "$GHLOG"
 check "finished comment with status and cost" grep -qF 'Worker on `swarm/board`: **done** ($0.0125)' "$GHLOG"
 check "finished comment has its last words" grep -q '^issue comment 100 .*> DONE' "$GHLOG"
 
@@ -1933,6 +1934,194 @@ if [ -n "$FULL" ]; then
   check "a narrowed run reports, gap or no gap ($(tail -n 3 <<< "$out" | head -n 1))" bash -c "test $rc -eq 0 && grep -q '^Coverage of this narrowed run: ' <<< \"\$1\"" _ "$out"
   git -C "$PJ" checkout -q -- .
 fi
+
+# ---------- Five things from Lightlag (tests/stories/lightlag-sync.feature) ----------
+LJ=$TMP/sync-js LV=$TMP/sync-java
+init --type js "$LJ" "Sync Js" >/dev/null 2>&1; init --type java "$LV" "Sync Java" >/dev/null 2>&1
+want="planner:claude-opus-5-5: story-writer:claude-fable-5-2: reviewer:claude-fable-5-2:low unit-tester:claude-sonnet-5-5: implementer:claude-sonnet-5-5: designer:claude-sonnet-5-5: test-runner:claude-haiku-5-5: doc-writer:claude-haiku-5-5: screen-describer:claude-haiku-5-5:low shipper:claude-haiku-5-5:low"
+for t in js java; do
+  scenario "Each agent names its model by full id, and its effort where the job has one"
+  P=$TMP/sync-$t; [ $t = java ] && P=$LV
+  for f in "$P"/.claude/agents/*.md; do
+    check "$t: $(basename "$f") names a full model id" grep -qE '^model: claude-[a-z]+-[0-9]+-[0-9]+$' "$f"
+  done
+  for row in $want; do
+    IFS=: read -r a m e <<< "$row"
+    if [ $t = java ] && [ $a = screen-describer ]; then
+      check "java: no screen-describer, because it has no screen pictures" test ! -e "$P/.claude/agents/$a.md"; continue
+    fi
+    check "$t: $a on $m" test "$(field "$P/.claude/agents/$a.md" model)" = "$m"
+    check "$t: $a effort ${e:-none}" test "$(field "$P/.claude/agents/$a.md" effort)" = "$e"
+  done
+done
+
+scenario "The orchestra's table lists the same jobs, models and efforts"
+O=$LJ/.claude/orchestra.md
+check "a table with an Effort column" grep -qE '^\| Agent \| Model \| Effort \| Takes \|$' "$O"
+for row in $want; do
+  IFS=: read -r a m e <<< "$row"
+  check "row for $a" grep -qE "^\| \`$a\` \| \`$m\` \| ${e:+$e }\|" "$O"
+done
+for P in "$LJ" "$LV"; do
+  out=$("$P/.claude/check-agents.sh" 2>&1); rc=$?
+  check "$(basename "$P"): the check passes ($out)" test $rc -eq 0
+  check "$(basename "$P"): says how many it checked" grep -qE '^Agents: (9|10) checked against \.claude/orchestra\.md' <<< "$out"
+done
+check "executable" test -x "$LJ/.claude/check-agents.sh"
+
+scenario "A job moved in one place only is caught"
+# moved <what to break, as a sed script> <file> <the words the check must say>
+moved() {
+  local d=$TMP/moved; rm -rf "$d"; cp -r "$LJ" "$d"
+  eval "$1"
+  out=$("$d/.claude/check-agents.sh" 2>&1); rc=$?
+  check "$2: fails" test $rc -ne 0
+  check "$2: says so ($out)" grep -qF -- "$3" <<< "$out"
+}
+moved 'sed -i "s/^model: .*/model: claude-opus-5-5/" "$d/.claude/agents/implementer.md"' "a model in one place" \
+  'implementer: the model is claude-opus-5-5 in .claude/agents/implementer.md but claude-sonnet-5-5 in .claude/orchestra.md; change the two together.'
+moved 'sed -i "s/^effort: low/effort: high/" "$d/.claude/agents/reviewer.md"' "an effort in one place" \
+  'reviewer: the effort is high in .claude/agents/reviewer.md but low in .claude/orchestra.md'
+moved 'sed -i "/^effort: low/d" "$d/.claude/agents/shipper.md"' "an effort dropped" \
+  'shipper: the effort is none in .claude/agents/shipper.md but low in .claude/orchestra.md'
+moved 'sed "s/^name: .*/name: helper/" "$d/.claude/agents/test-runner.md" > "$d/.claude/agents/helper.md"' "an agent with no row" \
+  'helper: .claude/agents/helper.md has no row in the table in .claude/orchestra.md'
+moved 'rm "$d/.claude/agents/doc-writer.md"' "a row with no agent" \
+  'doc-writer: .claude/orchestra.md has a row for it but there is no .claude/agents/doc-writer.md'
+moved 'sed -i "s/^model: .*/model: sonnet/" "$d/.claude/agents/designer.md"; sed -i "s/^| \`designer\` | \`claude-sonnet-5-5\` |/| \`designer\` | \`sonnet\` |/" "$d/.claude/orchestra.md"' "a short name" \
+  'designer: .claude/agents/designer.md gives the model as "sonnet"; name a full model id'
+moved 'sed -i "/^| Agent | Model | Effort/,/^\$/d" "$d/.claude/orchestra.md"' "no table" \
+  'has no table with the columns Agent | Model | Effort'
+out=$("$LV/.claude/check-agents.sh" 2>&1)
+check "java: the screen-describer's row is not missing" bash -c "! grep -q screen-describer <<< '$out'"
+check "java: its row says where the type has one" grep -qE '^\| `screen-describer` .*\(where the project type has one\)' "$LV/.claude/orchestra.md"
+
+scenario "Every full test run checks the agents"
+d=$TMP/broken-js; rm -rf "$d"; cp -r "$LJ" "$d"; sed -i 's/^model: .*/model: claude-opus-5-5/' "$d/.claude/agents/implementer.md"
+for args in "" "--quick"; do
+  out=$(cd "$d" && ./run-tests.sh $args 2>&1); rc=$?
+  check "js ${args:-full}: fails" test $rc -ne 0
+  check "js ${args:-full}: with the check's message" grep -qF 'implementer: the model is claude-opus-5-5' <<< "$out"
+  check "js ${args:-full}: before the tests start" bash -c "! grep -qE '^(Syntax|Unit tests|Stories):' <<< \"\$1\"" _ "$out"
+  check "js ${args:-full}: the run's list of failures says why" grep -qF 'agents: .claude/agents/ and .claude/orchestra.md disagree' "$d/tests/out/fails.txt"
+done
+d=$TMP/broken-java; rm -rf "$d"; cp -r "$LV" "$d"; sed -i 's/^effort: low/effort: high/' "$d/.claude/agents/reviewer.md"
+for args in "" "--tests *AppTest"; do
+  out=$(cd "$d" && PATH=$(without docker) ./docker-test.sh $args 2>&1); rc=$?
+  check "java ${args:-full}: fails" test $rc -ne 0
+  check "java ${args:-full}: with the check's message, before Docker is asked" grep -qF 'reviewer: the effort is high' <<< "$out"
+done
+check "java: a command that is not a test run is not held up" bash -c "grep -q 'CMD\[0\]}\" = ./gradlew' '$LV/docker-test.sh'"
+check "a quiet js run that passes says nothing more" has "$LJ/run-tests.sh" '[ "$QUIET" = 1 ] || cat "$OUT/agents.log"'
+
+scenario "The swarm's models follow the table"
+m=$(cd "$LJ" && env -u WORKER_MODEL -u REVIEW_MODEL -u BEST_OF_MODELS bash -c 'HERE=$PWD; . .claude/swarm-lib.sh; echo "$WORKER_MODEL|$REVIEW_MODEL|$BEST_OF_MODELS"')
+check "workers on the implementer's model, reviews on the reviewer's, races implementer against planner ($m)" test "$m" = "claude-sonnet-5-5|claude-fable-5-2|claude-sonnet-5-5 claude-opus-5-5"
+d=$TMP/moved-swarm; rm -rf "$d"; cp -r "$LJ" "$d"; sed -i 's/^model: .*/model: claude-haiku-5-5/' "$d/.claude/agents/implementer.md"
+m=$(cd "$d" && env -u WORKER_MODEL -u REVIEW_MODEL -u BEST_OF_MODELS bash -c 'HERE=$PWD; . .claude/swarm-lib.sh; echo "$WORKER_MODEL"')
+check "a moved implementer moves the workers" test "$m" = claude-haiku-5-5
+m=$(cd "$LJ" && WORKER_MODEL=x bash -c 'HERE=$PWD; . .claude/swarm-lib.sh; echo "$WORKER_MODEL"')
+check "the environment still wins" test "$m" = x
+check "the orchestra page says so" has "$LJ/.claude/orchestra.md" '`WORKER_MODEL` (the implementer'"'"'s model)'
+
+scenario "The unit-tester writes a task's unit tests before its code"
+U=$LJ/.claude/agents/unit-tester.md
+check "own worktree" test "$(field "$U" isolation)" = worktree
+check "claims its task" has "$U" ".claude/own-task.sh"
+check "one test per rule, named for it" has "$U" "titled with the rule in a plain sentence that holds its"
+check "checks each fails for the right reason" has "$U" "check that each fails for"
+check "writes no app code" has "$U" "Do not write the app's code"
+check "the implementer leaves its tests alone" has "$LJ/.claude/agents/implementer.md" "make them pass without weakening them"
+H=$LJ/.claude/hooks/own-files.sh
+# hook <agent> <file>: what own-files.sh says to that agent's edit of the file, in a worktree with a claim
+d=$TMP/ut; rm -rf "$d"; cp -r "$LJ" "$d"; (cd "$d" && git add -A && git commit -qm start) >/dev/null 2>&1
+(cd "$d" && .claude/own-task.sh --files js/app/counter.js,tests/unit/rules-counter.test.js) >/dev/null 2>&1
+hook() { jq -nc --arg c "$d" --arg f "$d/$2" --arg a "$1" '{hook_event_name: "PreToolUse", tool_name: "Write", cwd: $c, agent_type: $a, tool_input: {file_path: $f}}' | bash "$H"; }
+check "may write a claimed unit test" test -z "$(hook unit-tester tests/unit/rules-counter.test.js)"
+check "may not write claimed code" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester js/app/counter.js)'"
+check "the implementer still may" test -z "$(hook implementer js/app/counter.js)"
+check "may not write an unclaimed test either" bash -c "grep -q 'not one of the files claimed' <<< '$(hook unit-tester tests/unit/gui-counter.test.js)'"
+(cd "$d" && .claude/own-task.sh --clear) >/dev/null 2>&1
+check "must claim first" bash -c "grep -q 'Claim a task first' <<< '$(hook unit-tester tests/unit/rules-counter.test.js)'"
+# the hook-auditor's rows: in a Java project src/test/ holds more than unit tests
+d=$TMP/ut-java; rm -rf "$d"; cp -r "$LV" "$d"; (cd "$d" && git add -A && git commit -qm start && .claude/own-task.sh --files src/,tests/) >/dev/null 2>&1
+pk=src/test/java/sync/java
+check "java: may write a unit test" test -z "$(hook unit-tester $pk/AppTest.java)"
+check "java: may not write story steps" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester $pk/steps/CounterSteps.java)'"
+check "java: may not write the story runner" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester $pk/RunStoriesTest.java)'"
+check "java: may not write test config" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester src/test/resources/junit-platform.properties)'"
+check "java: may not write test support" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester $pk/support/TestApp.java)'"
+check "java: may not write page objects" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester $pk/pages/CounterPage.java)'"
+check "java: tests/unit/ is not a Java project's" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester tests/unit/x.test.js)'"
+check "java: nor the main code" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester src/main/java/sync/java/App.java)'"
+d=$TMP/ut
+(cd "$d" && .claude/own-task.sh --files tests/unit/x.test.js && echo "test('x', () => {});" > tests/unit/x.test.js) >/dev/null 2>&1
+out=$(jq -nc --arg c "$d" '{cwd: $c, agent_type: "unit-tester", stop_hook_active: false}' | bash "$d/.claude/hooks/commit-first.sh")
+check "must commit before it finishes" grep -q 'Commit your work before you finish' <<< "$out"
+
+scenario "The screen-describer says what changed on each changed screen"
+S=$LJ/.claude/agents/screen-describer.md
+check "only Read, Grep and Glob" test "$(field "$S" tools)" = "Read, Grep, Glob"
+check "accepts nothing" has "$S" "you accept no screen"
+check "diff pictures only" has "$S" "open only its diff picture"
+check "Chromium's only when Chromium alone changed" has "$S" "only when Chromium alone changed"
+check "two when more than six changed" has "$S" "When more than six screens changed at once"
+check "whether the task explains it" has "$S" "whether the task's line explains the change"
+
+scenario "The shipper commits, gathers the artifact's files, and pushes only on the owner's word"
+S=$LJ/.claude/agents/shipper.md
+check "stages by name, never all" has "$S" 'never
+with `git add -A`'
+check "leaves out tests/out/ and keys" has "$S" 'anything under `tests/out/`'
+check "pushes only on the owner's quoted word" has "$S" "Only when your brief quotes the owner asking for this push"
+check "never forces" has "$S" "Never force a push"
+check "does not merge, accept or publish" has "$S" "You do not merge, rebase, settle a conflict, accept a screen, publish the artifact"
+check "no editing tools" bash -c "! grep -qE '\\b(Write|Edit)\\b' <<< '$(field "$S" tools)'"
+
+scenario "The orchestra hands each job to its agent, in Lightlag's order"
+O=$LJ/.claude/orchestra.md
+steps=$(grep -oE '^ ?[0-9]+\. \*\*[^*]+\*\*' "$O" | sed -E 's/^ ?[0-9]+\. \*\*([^*]+)\*\*.*/\1/' | head -n 10 | paste -sd'|')
+check "story, OK, plan, unit tests, code, full run, screens, review, doc, ship ($steps)" test "$steps" = "Branch|Story|Plan|Unit tests|Build|Full run|Changed screens|Review|Document|Ship"
+check "the push goes to the shipper with the owner's words" has "$O" "hand the push to \`shipper\` with their own words"
+for P in "$LJ" "$LV"; do check "$(basename "$P") CLAUDE.md names the shipper" has "$P/CLAUDE.md" '`shipper` for the commit'; done
+check "js CLAUDE.md names the screen-describer" has "$LJ/CLAUDE.md" '`screen-describer` for changed'
+check "/ship-it names both" bash -c "grep -q 'screen-describer' '$LJ/.claude/skills/ship-it/SKILL.md' && grep -q 'shipper' '$LJ/.claude/skills/ship-it/SKILL.md'"
+
+scenario "A js project's stories hold the two browsers apart"
+F=$LJ/tests/stories/two-browsers.feature
+for s in "Chromium's screens are kept apart from Firefox's" "Accepting a screen accepts it in every browser the last run used" "A Chrome that is not Playwright's own keeps its own baselines"; do check "scenario: $s" has "$F" "Scenario: $s"; done
+check "baselines named for the project" has "$F" "../sync-js-baselines/"
+check "its steps" test -f "$LJ/tests/stories/steps/browsers.js"
+check "screens.js exports what they need" grep -q 'baselineBrowser, loadPixelmatch' "$LJ/tests/screens.js"
+check "the stories' browser names its baselines the same way" has "$LJ/tests/stories/support/world.js" 'screens.baselineBrowser(this.kind)'
+
+scenario "A js project's stories hold that the tools are found where Docker keeps the packages"
+F=$LJ/tests/stories/docker-packages.feature
+check "scenario" has "$F" "Scenario: The screens load their picture comparer and the quiet-output fixtures find cucumber-js"
+check "names where the image keeps them" has "$F" "/opt/app/node_modules"
+check "where the Dockerfile keeps them" grep -q 'NODE_PATH=/opt/app/node_modules' "$LJ/.devcontainer/Dockerfile"
+check "its steps" test -f "$LJ/tests/stories/steps/packages.js"
+check "one finder of cucumber-js, shared" grep -q 'module.exports = { cucumberBin' "$LJ/tests/stories/steps/quiet.js"
+if [ -n "$FULL" ] && [ -d "$TMP/full-js" ]; then
+  out=$(cd "$TMP/full-js" && BASELINES=$TMP/baselines-js ./docker-test.sh --quick --story 'kept apart from Firefox|accepts it in every browser|keeps its own baselines|picture comparer' 2>&1); rc=$?
+  check "the four scenarios pass in the project's own run ($(grep -E '^Stories:' <<< "$out"))" bash -c "test $rc -eq 0 && grep -qE '^Stories: 4 passed' <<< \"\$1\"" _ "$out"
+else
+  echo "skip: the two stories' own run needs a js project's test image (--full)"
+fi
+
+scenario "UNIT_TESTS reaches the container"
+check "passed in" grep -qE -- '-e UNIT_TESTS( |$)' "$LJ/docker-test.sh"
+check "said at the top" has "$LJ/docker-test.sh" 'UNIT_TESTS="tests/unit/<file>.test.js" ./docker-test.sh --quick'
+check "tests/README.md shows the command" grep -qE 'UNIT_TESTS=tests/unit/[a-z-]+\.test\.js \./docker-test\.sh --quick' "$LJ/tests/README.md"
+
+scenario "The stories load every font before drawing"
+W=$LJ/tests/stories/support/world.js
+check "every face loaded" has "$W" 'await page.evaluate(() => Promise.all([...document.fonts].map(f => f.load())));'
+check "before the story's script" test "$(grep -n 'document.fonts' "$W" | cut -d: -f1)" -lt "$(grep -n 'addScriptTag' "$W" | cut -d: -f1)"
+check "after the page is there" test "$(grep -n 'document.fonts' "$W" | cut -d: -f1)" -gt "$(grep -n 'page.goto' "$W" | cut -d: -f1)"
+check "with the reason" has "$W" "The canvas does not wait for a face it has not used yet"
+check "the design document says what came from Lightlag" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Five things from Lightlag'
+check "and the README" has "$KIT/README.md" "## Five things from Lightlag"
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

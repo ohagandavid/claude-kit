@@ -4,6 +4,7 @@
 # The screens are photographed in both browsers (Firefox's in tests/out/, Chromium's in
 # tests/out/chromium/); SCREEN_BROWSER=firefox (or chromium) photographs in just one.
 # Takes the same options:  ./docker-test.sh --quick | --shots | --only home,menu | --story <text> | --accept home
+# UNIT_TESTS="tests/unit/<file>.test.js" ./docker-test.sh --quick runs just that file of unit tests.
 # Or runs any other command in the container:  ./docker-test.sh node docs/make-design-doc.js
 # Each git worktree mounts only itself, so several worktrees can test at once, plus the screens'
 # approved baselines, which all worktrees share: ../__project__-baselines (or BASELINES=<dir>).
@@ -25,7 +26,7 @@ CMD=(./run-tests.sh "$@"); OURS=1; [ $# -gt 0 ] && [[ $1 != -* ]] && { CMD=("$@"
 rm -f tests/out/fails.txt tests/out/looks.pending
 set -o pipefail +e
 docker run --rm --init $TTY --shm-size=1g --network=none $MASK \
-  --user "$(id -u):$(id -g)" -e TEST_SEED -e SCREEN_BROWSER -e BASELINES=/baselines -e LOOKS=later \
+  --user "$(id -u):$(id -g)" -e TEST_SEED -e SCREEN_BROWSER -e UNIT_TESTS -e BASELINES=/baselines -e LOOKS=later \
   -v "$PWD:/work" -v "$BASE:/baselines" -w /work "$IMAGE" "${CMD[@]}" \
   | sed -u "s#file:///work/#file://$PWD/#"
 rc=$?

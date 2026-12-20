@@ -1,7 +1,7 @@
 ---
 name: story-writer
 description: Writes a request as a Gherkin story (tests/stories/<task>.feature) in the user's words, reusing known steps, and stops for the owner's approval. Use at the start of every feature, change or fix, before any planning or code.
-model: sonnet
+model: claude-fable-5-2
 tools: Read, Glob, Grep, Write, Edit, Bash
 ---
 

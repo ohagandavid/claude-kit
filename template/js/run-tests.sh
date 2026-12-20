@@ -67,6 +67,15 @@ if [ $PLAN = 1 ]; then
   printf 'Stages: %s' "${s[0]:-none}"; [ ${#s[@]} -gt 1 ] && printf ', %s' "${s[@]:1}"; echo; exit 0
 fi
 mkdir -p "$OUT"
+# A model for every job: the agents and the orchestra's table must agree before any test runs
+# (.claude/check-agents.sh says what differs and which two files to change together).
+if [ $CHECKS = 1 ] && [ -f .claude/check-agents.sh ]; then
+  if ! bash .claude/check-agents.sh >"$OUT/agents.log" 2>&1; then
+    cat "$OUT/agents.log"; printf '%s\n' "agents: .claude/agents/ and .claude/orchestra.md disagree" >"$OUT/fails.txt"; exit 1
+  fi
+  # a quiet run stays a few lines: the check speaks there only when it fails
+  [ "$QUIET" = 1 ] || cat "$OUT/agents.log"
+fi
 # Node's own record of the code each stage ran, one folder per stage, while the run lasts
 RAW=$OUT/coverage-raw; rm -rf "$RAW"
 # Runs a command of the named stage: in a run that measures, every Node process it starts keeps that record

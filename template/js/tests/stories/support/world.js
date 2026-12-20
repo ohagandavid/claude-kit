@@ -35,7 +35,7 @@ class BrowserEngine {
   get name() { return 'browser'; }
   // names the baselines' folder: a Chrome that is not Playwright's own (CHROMIUM_PATH) draws a
   // little differently, so it keeps its own baselines, apart from the Docker image's Chromium
-  get browser() { return this.kind === 'chromium' && process.env.CHROMIUM_PATH ? 'chromium-host' : this.kind; }
+  get browser() { return screens.baselineBrowser(this.kind); }
   async open({ width, height }) {
     this.errors = []; this.slips = []; // a real browser draws for real; its own errors stand in for slips
     if (!browser) {
@@ -59,6 +59,10 @@ class BrowserEngine {
     page.on('pageerror', e => this.errors.push(String(e && e.stack || e)));
     await page.addInitScript({ content: harness.prelude(SEED()) });
     await page.goto(`http://${harness.HOST}/index.html`);
+    // Load every font face now. The canvas does not wait for a face it has not used yet: a frame
+    // drawn before a web font arrives shows its text in the fallback face, so the same screen
+    // would come out slightly different from run to run.
+    await page.evaluate(() => Promise.all([...document.fonts].map(f => f.load())));
     await page.addScriptTag({ path: path.join(harness.ROOT, STORY_JS) });
   }
   async play(fn, args) {

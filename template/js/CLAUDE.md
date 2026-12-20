@@ -62,9 +62,12 @@ the same kind of result. The main session conducts it with a team of subagents
 8. **Push only after the owner says so.** Pushing `main` may deploy (GitHub Pages).
    The `/ship-it` skill does steps 4 to 7.
 
-Who does each step: `story-writer` (2), `planner` then `implementer`, `designer`, or the
-swarm scripts (3), `test-runner` (3, 4, 6), `reviewer` before every merge, `doc-writer` (5).
-The main session keeps steps 1, 6 to 8 and every word to the owner.
+Who does each step: `story-writer` (2), `planner`, then `unit-tester` and `implementer`,
+`designer`, or the swarm scripts (3), `test-runner` (3, 4, 6), `screen-describer` for changed
+screens, `reviewer` before every merge, `doc-writer` (5), `shipper` for the commit, the
+artifact's files and, on the owner's word, the push (7, 8). The main session keeps steps 1 and
+6, every merge, `--accept`, and every word to the owner. Each agent's model and effort are in
+the orchestra's table (section 7), which `.claude/check-agents.sh` holds to the agents.
 
 ## 1. One task = one git worktree + branch
 
@@ -101,7 +104,9 @@ The main session keeps steps 1, 6 to 8 and every word to the owner.
   accept it. When many screens change at once (a shared look such as a font or
   background), open one or two diffs and judge the rest from the `change` share and box in `tests/out/<name>.json`.
   Never open all the screenshots to make a first set of baselines: accept them with
-  `--accept all` after one or two spot checks.
+  `--accept all` after one or two spot checks. In a request with subagents, hand the changed
+  screens' names to the `screen-describer` (`.claude/orchestra.md`, step 7) instead of
+  opening the diffs yourself; the `--accept` stays yours.
 - **Let the local model look first.** A screen story can end with `And the screen shows
   "<what>"`, which a local vision model checks after the run (`tests/README.md`, "What a
   screen shows"). Give every new screen two or three such claims. A screen whose claims

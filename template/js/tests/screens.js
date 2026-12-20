@@ -30,6 +30,9 @@ const dirs = (o = {}) => {
   const label = o.label || process.env.SHOTS_LABEL || 'tests/out';
   return { out, baselines, label, diffs: path.join(out, 'diffs') };
 };
+// The name a browser's baselines are kept under. A Chrome that is not Playwright's own
+// (CHROMIUM_PATH) draws a little differently, so it keeps its own, apart from the image's Chromium.
+const baselineBrowser = (kind, env = process.env) => kind === 'chromium' && env.CHROMIUM_PATH ? 'chromium-host' : kind;
 const baselineFile = (name, browser, o) => path.join(dirs(o).baselines, browser, `${name}.png`);
 let pixelmatch = null; // an ES module; loaded on first use
 // import() ignores NODE_PATH (where the Docker image keeps the packages), so find the file the
@@ -130,7 +133,7 @@ Click a picture to open the whole screen.</p>
 ${figs.join('\n')}`;
 }
 
-module.exports = { compare, accept, sheet, baselineFile, TOLERANCE };
+module.exports = { compare, accept, sheet, baselineFile, baselineBrowser, loadPixelmatch, TOLERANCE };
 
 if (require.main === module) {
   const [cmd, arg] = process.argv.slice(2);
