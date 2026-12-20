@@ -15,7 +15,9 @@ NAME=__project__-test
 IMAGE=$NAME:$(cat .devcontainer/Dockerfile package.json package-lock.json | sha1sum | cut -c1-12)
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "Building $IMAGE (first run only, a few minutes)..." >&2
-  docker build -q -t "$IMAGE" -t "$NAME:latest" -f .devcontainer/Dockerfile . >&2
+  # The Dockerfile's mounts need BuildKit: the default builder since Docker 23, and switched
+  # on here for an older Docker.
+  DOCKER_BUILDKIT=1 docker build -q -t "$IMAGE" -t "$NAME:latest" -f .devcontainer/Dockerfile . >&2
 fi
 BASE=${BASELINES:-$PWD/../__project__-baselines}; mkdir -p "$BASE"; BASE=$(cd "$BASE" && pwd)
 export SCREEN_BROWSER=${SCREEN_BROWSER:-firefox chromium}

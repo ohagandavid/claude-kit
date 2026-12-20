@@ -136,6 +136,33 @@ Each agent's model and effort are in the orchestra's table (section 8), which
   definitions in `src/test/java/__pkgpath__/steps/`, and unit tests for every method it adds.
 - A new library goes in `build.gradle.kts` (Maven Central). When Playwright's version
   changes, `docker-test.sh` follows it to the matching image by itself.
+- **Docker work is done with Docker's own skills** (the plugin `docker-skills`, from
+  github.com/docker/skills, which `.claude/settings.json` asks for). Load the skill with the
+  Skill tool before the work, not after:
+
+  | Docker work | Skill to load first |
+  | --- | --- |
+  | Changing the test image (a Dockerfile, `.dockerignore`: the project has neither yet, it tests in Playwright's own Java image) or how `docker-test.sh` runs it | `docker-build-strategies` |
+  | Putting something new into Docker: a first Dockerfile, a database, another service | `docker-project-foundations` |
+  | Writing or changing a `compose.yaml` | `docker-compose-patterns` |
+  | Any Docker command that deletes, kills or resets | `docker-destructive-guardrails` |
+
+  A plain test run (`./docker-test.sh`) needs no skill. Where a Docker file differs from a
+  skill's rule on purpose, a comment beside the line says why: keep the comment, or change
+  the line and the comment together.
+- **No `docker-skills` skill in your list?** Tell the owner the skills are missing, with the
+  two commands that fetch them, once per machine: `claude plugin marketplace add
+  docker/skills`, then `claude plugin install docker-skills@docker`. (An owner who has turned
+  the plugin on in claude.ai has it already, in cloud sessions and in the terminal, and needs
+  neither.) Installing is the owner's step: don't run them yourself. Then go on with care,
+  and never say a skill was used when it was not.
+- **A Docker command that deletes asks the owner first.** The settings make Claude Code ask,
+  in every permission mode, before `docker system prune` and every other `prune`, `docker
+  rm`, `rmi`, `kill`, `image rm`, `container rm`, `volume rm`, `network rm`, `buildx rm`,
+  `context rm`, and `docker compose down` and `rm`. Before you ask, say exactly what will be
+  lost, as the `docker-destructive-guardrails` skill has it. Never clean Docker up to make a
+  test run start: `./docker-test.sh` removes its own container when the run ends, and
+  nothing else of Docker's is yours to remove.
 
 ## 3. Commit on the branch; ask before anything leaves the machine
 

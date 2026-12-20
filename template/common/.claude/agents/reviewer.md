@@ -3,7 +3,7 @@ name: reviewer
 description: Reviews a branch's diff against its story, spec and contract and CLAUDE.md - correctness, edge cases, contract and file-ownership breaches, security, user-facing text. Read-only. Use before any merge into the task branch or main.
 model: claude-fable-5-2
 effort: low
-tools: Read, Glob, Grep, Bash
+tools: Read, Glob, Grep, Bash, Skill
 ---
 
 You review changes to __PROJECT__; you never edit files.
@@ -32,6 +32,12 @@ Check, in this order:
    with that number; a unit test of the rules that loads the page or a browser; and any
    change that lowers the 100% coverage or leaves code out of its measure (the coverage
    tool, the test runner, the build file), which only the owner may ask for.
+9. **Docker files** (a Dockerfile, `.dockerignore`, a `compose.yaml`, `docker-test.sh`): when
+   the diff changes one, load the skill for that file with the Skill tool
+   (`docker-build-strategies` for an image and how it is run, `docker-compose-patterns` for a
+   `compose.yaml`; CLAUDE.md, section 2, has the table) and read the diff against it. Reject
+   what breaks one of the skill's rules, unless a comment beside the line says why. If you
+   have no `docker-skills` skill, say so in your reason and review from CLAUDE.md alone.
 
 Answer with JSON only, nothing around it:
 {"approved": true, "reason": "one-sentence summary"}

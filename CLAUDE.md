@@ -25,6 +25,11 @@ into a new project, so these rules and `.claude/` here never reach one.
 - **When a hook changes** (any file in `template/**/hooks/`), run the `hook-auditor` subagent
   on it before the merge; each way round it finds is fixed, with its row added to
   `test-kit.sh`, or listed for the owner with the reason it stays.
+- **Docker files with Docker's skills**: a Docker file under `template/` (a Dockerfile,
+  `.dockerignore`, a `compose.yaml`, a type's `docker-test.sh`) is changed with the
+  `docker-build-strategies` skill loaded (the `docker-skills` plugin, from
+  github.com/docker/skills, which new projects ask for too); a comment beside the line says why
+  wherever it differs from a rule on purpose, and `./test-kit.sh --full` proves the change.
 - **When Claude Code has moved on**: the `/claude-code-upgrade-check` skill compares its
   version with `docs/claude-code-version.txt` (the version the live check last passed on)
   and, with the owner's OK, runs the live check again.
