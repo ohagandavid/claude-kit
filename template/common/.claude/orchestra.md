@@ -81,7 +81,7 @@ the unit tests with the code), then `test-runner` and `reviewer`.
     `.claude/own-task.sh docs/plans/<task>.json <task-id>` (or `--files a,b` for a change
     with no plan); until then its edits are refused, and afterwards any file the task
     doesn't own, or the contract, is refused with the reason; a `unit-tester` may change
-    only the task's unit test files (`tests/unit/` in js, `src/test/` in Java);
+    only the task's unit test files (`tests/unit/` in js, the `<Class>Test` files in Java);
   - `planner` edits only `docs/plans/`, `story-writer` only `tests/stories/`, `doc-writer`
     only `docs/`;
   - `swarm.sh` makes each worker's claim before it starts;

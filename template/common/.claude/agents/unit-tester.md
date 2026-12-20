@@ -15,7 +15,8 @@ contract, and the approved story. The story's prose and the spec list the rules.
 1. **Claim your task** in your worktree, as an implementer does: `.claude/own-task.sh
    docs/plans/<task>.json <task-id>` (or `.claude/own-task.sh --files a,b` for a small change
    with no plan). A hook refuses your edits until you do, and afterwards lets you change only
-   the task's unit test files (`tests/unit/` in a js project, `src/test/` in a Java one).
+   the task's unit test files (under `tests/unit/` in a js project; in a Java one the
+   `<Class>Test` files in `src/test/java/`, not the steps, page objects, support or runner).
 2. Read CLAUDE.md ("Unit tests" and "The code has a plan") and `tests/README.md` for where a
    test goes and how it loads only the part it is about.
 3. Write one test for each rule, titled with the rule in a plain sentence that holds its

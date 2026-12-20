@@ -208,7 +208,8 @@ jobs mean here.
   gives `pages/` to the designer's task.
 - `unit-tester`: a task's `<Class>Test` files in `src/test/java/` before its code, plain
   JUnit with no browser or server, run alone with `./docker-test.sh --tests '*<Class>Test'`;
-  the hook lets it change nothing outside `src/test/`.
+  the hook lets it change only those `<Class>Test` files, never the steps, `pages/`,
+  `support/` or `RunStoriesTest`.
 - `implementer`: Java in `src/main/java/` and steps/tests in `src/test/java/`, never
   `pages/`; it writes each class's `<Class>Test` with the class, verifies with `./gradlew
   test --tests ...` or `-Dcucumber.filter.name=...`, then `./gradlew test` for the coverage.

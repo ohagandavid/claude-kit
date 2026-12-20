@@ -22,18 +22,21 @@ Table: How the template is laid out
 
 ## The orchestra
 
-The main session is the conductor: it keeps the conversation with the owner and hands each step to a subagent on the model that suits it. Opus thinks where a mistake is expensive, Sonnet writes, Haiku does the high-volume work.
+The main session is the conductor: it keeps the conversation with the owner and hands each step to a subagent on the model that suits it. The models are the ones the owner chose for Lightlag's jobs: Opus 5.5 plans, Fable 5.2 writes the story and reviews, Sonnet 5.5 writes the tests and the code, Haiku 5.5 does the high-volume work.
 
 Table: The agents every new project gets
-| Agent | Model | Job |
-| --- | --- | --- |
-| `story-writer` | Sonnet | The Gherkin story, committed alone; stops for the owner's OK |
-| `planner` | Opus | The architect: spec, contract and task graph in `docs/plans/`; writes nothing else |
-| `implementer` | Sonnet | One task in its own worktree (`isolation: worktree`), only the files it owns, at most 3 tries |
-| `designer` | Sonnet | Looks and screens for the js type: diffs, look claims, accepting screens; for the java type the page objects, which only it changes |
-| `test-runner` | Haiku | QA: runs the tests and reports only failures, in a few lines |
-| `reviewer` | Opus | Reads each diff against the story and contract; answers with JSON; never edits |
-| `doc-writer` | Haiku | Brings the design document up to date from the final diff |
+| Agent | Model | Effort | Job |
+| --- | --- | --- | --- |
+| `story-writer` | `claude-fable-5-2` | | The Gherkin story, committed alone; stops for the owner's OK |
+| `planner` | `claude-opus-5-5` | | The architect: spec, contract and task graph in `docs/plans/`; writes nothing else |
+| `unit-tester` | `claude-sonnet-5-5` | | A task's unit tests, one per rule, before its code, in its own worktree; may change only unit test files |
+| `implementer` | `claude-sonnet-5-5` | | One task in its own worktree (`isolation: worktree`), only the files it owns, at most 3 tries |
+| `designer` | `claude-sonnet-5-5` | | Looks and screens for the js type: diffs, look claims, accepting screens; for the java type the page objects, which only it changes |
+| `test-runner` | `claude-haiku-5-5` | | QA: runs the tests and reports only failures, in a few lines |
+| `screen-describer` | `claude-haiku-5-5` | low | js only: says what changed on each changed screen from its diff picture; reads only, accepts nothing |
+| `reviewer` | `claude-fable-5-2` | low | Reads each diff against the story and contract; answers with JSON; never edits |
+| `doc-writer` | `claude-haiku-5-5` | | Brings the design document up to date from the final diff |
+| `shipper` | `claude-haiku-5-5` | low | The commit (files by name), the artifact's files, and the push only when its brief quotes the owner asking |
 
 The project's `CLAUDE.md` names the type, says which agent takes each step of the request workflow, and imports the conductor's guide, `.claude/orchestra.md`. The settings let Claude run the tests, the swarm scripts, node, jq and everyday git without asking; they still ask before `git push`, `reset --hard` and `branch -D`, and block force-pushes and bare `git stash`.
 
@@ -43,16 +46,16 @@ After the owner approves a story, the planner writes two files. `docs/plans/<tas
 
 ## Swarming
 
-`./swarm.sh docs/plans/<task>.json` starts every ready task (all its `after` tasks merged) as a headless `claude -p` worker: Sonnet, at most 3 at once, 15 turns each, in its own worktree `../<folder>-swarm-<id>` on branch `swarm/<id>` from the task branch. A worker's prompt holds only its task, the files it owns and reads, and the contract; its rules are the implementer agent's own text. It may read, edit, run the project's tests and commit, and nothing else. Each result and cost lands in `tests/out/swarm/<id>.json`, and the run ends with a line per task (done, stopped or failed) and the total cost.
+`./swarm.sh docs/plans/<task>.json` starts every ready task (all its `after` tasks merged) as a headless `claude -p` worker on the implementer agent's model, at most 3 at once, 15 turns each, in its own worktree `../<folder>-swarm-<id>` on branch `swarm/<id>` from the task branch. A worker's prompt holds only its task, the files it owns and reads, and the contract; its rules are the implementer agent's own text. It may read, edit, run the project's tests and commit, and nothing else. Each result and cost lands in `tests/out/swarm/<id>.json`, and the run ends with a line per task (done, stopped or failed) and the total cost.
 
 `./review-swarm.sh docs/plans/<task>.json` then gates each branch, one at a time:
 
 - files outside the task's ownership, or the contract, are rejected with no model asked;
-- otherwise an Opus reviewer reads the diff against the spec and answers `{"approved": ..., "reason": ...}` (Claude Code's structured output);
+- otherwise a reviewer on the reviewer agent's model reads the diff against the spec and answers `{"approved": ..., "reason": ...}` (Claude Code's structured output);
 - an approved branch is merged without committing, the full tests run, and the merge is committed as `Swarm merge: <id>` only if they pass; otherwise it is undone with `git merge --abort`;
 - a rejection goes back to a worker in that worktree with the reason, at most twice; then the branch is left for the owner with every reason in `tests/out/swarm/<id>.review`.
 
-`./swarm.sh --best-of 2 <plan> <id>` races a stubborn task on Sonnet and Opus; the review keeps the first racer that passes and removes the other's worktree, keeping its branch for the owner. Nothing in the scripts resets, force-deletes or pushes a branch. `.claude/orchestra.env` holds the type's test commands; the environment overrides them and the models, caps and parallelism.
+`./swarm.sh --best-of 2 <plan> <id>` races a stubborn task on the implementer's model and the planner's; the review keeps the first racer that passes and removes the other's worktree, keeping its branch for the owner. Nothing in the scripts resets, force-deletes or pushes a branch. `.claude/orchestra.env` holds the type's test commands; the environment overrides them and the models, caps and parallelism.
 
 ## File ownership inside a session
 
@@ -246,6 +249,16 @@ Table: How each type unit-tests and measures
 What stayed in Lightlag: its own rules files and their scene-setting kit (`flight()`, `society()`), the toolbox's test, and the long haul as a third measured stage.
 
 The kit's tests check the texts and files in every run; with Gradle they run a fresh Java project to its 100%, then add a method no test calls and an `if` taken one way only and expect each named, then run it narrowed and expect a pass; and under `--full` they read a js project's full run for its 100%, add a function nothing calls, a branch only a story reaches and a GUI function nothing reaches, and expect each named.
+
+## Five things from Lightlag
+
+The weekly sync check compares Lightlag with the kit's template. Its first run, in December 2026, found five things Lightlag had gained that new projects lacked, and the kit now has all five.
+
+**A model for every job.** Each agent's file names a full model id (`claude-sonnet-5-5`, never `sonnet`, so it means the same model next year) and, for the reviewer, the screen-describer and the shipper, an effort of `low`. The orchestra's table in `.claude/orchestra.md` lists the same agents, models and efforts for the session that hands the jobs out, and `.claude/check-agents.sh` holds the two to each other: an agent with no row, a row with no agent, a model or effort changed in one place only, or a short model name fails it, naming the agent, both values and the two files to change together. A row whose job a type lacks (the screen-describer in a java project) says "(where the project type has one)" and is not missing. Every test run calls the check before its tests start: the js `run-tests.sh` (quiet when it passes, so a quiet run stays a few lines) and the java `docker-test.sh` (before Docker is asked for anything). The swarm's defaults now follow the agents' files: workers on the implementer's model, reviews on the reviewer's, and `--best-of` racing the implementer's model against the planner's. Lightlag checks a third copy of the table in its story; the kit keeps two.
+
+**Three more agents.** The `unit-tester` writes a task's unit tests before its code, one per rule and named for it, and checks each fails because the rule is not built yet. It claims its task like an implementer, and `own-files.sh` then lets it change only the unit tests among the task's files: in a js project the files under `tests/unit/`, in a java one the `<Class>Test` files in `src/test/java/`, never the steps, page objects, support or story runner, which say what the stories prove. `commit-first.sh` sends it back once to commit, as it does an implementer. The `screen-describer` (js only, since a java project has no screen pictures) reads the diff pictures of changed screens with only Read, Grep and Glob and says what changed and whether the task explains it; `--accept` stays with the main session. The `shipper` stages files by name, leaves out `tests/out/` and anything holding a key, gathers the artifact's files, and pushes only when its brief quotes the owner asking for that push. The orchestra's steps now go in Lightlag's order: story, OK, plan, unit tests, code, full run, changed screens described, review, design doc, ship. A swarm worker still writes its tests with its code.
+
+**Two screen stories, one file of unit tests, fonts first (js).** `two-browsers.feature` and `docker-packages.feature` hold behaviour the js type already had but never tested: each browser's screens and baselines kept apart, `--accept` accepting in every browser the last run used, a host Chrome's baselines kept as `chromium-host`, and the picture comparer and cucumber-js found where the Docker image keeps its packages. `tests/screens.js` exports `baselineBrowser` and `loadPixelmatch` for them, and the stories' browser names its baselines with the same function. `docker-test.sh` passes `UNIT_TESTS` into the container, so one file of unit tests runs in Docker. And the stories load every font face before the story's script runs, since the canvas does not wait for a face it has not used yet.
 
 ## Where this came from
 

@@ -2043,7 +2043,18 @@ check "the implementer still may" test -z "$(hook implementer js/app/counter.js)
 check "may not write an unclaimed test either" bash -c "grep -q 'not one of the files claimed' <<< '$(hook unit-tester tests/unit/gui-counter.test.js)'"
 (cd "$d" && .claude/own-task.sh --clear) >/dev/null 2>&1
 check "must claim first" bash -c "grep -q 'Claim a task first' <<< '$(hook unit-tester tests/unit/rules-counter.test.js)'"
-check "java's test folder" has "$H" 'under src/test/'
+# the hook-auditor's rows: in a Java project src/test/ holds more than unit tests
+d=$TMP/ut-java; rm -rf "$d"; cp -r "$LV" "$d"; (cd "$d" && git add -A && git commit -qm start && .claude/own-task.sh --files src/,tests/) >/dev/null 2>&1
+pk=src/test/java/sync/java
+check "java: may write a unit test" test -z "$(hook unit-tester $pk/AppTest.java)"
+check "java: may not write story steps" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester $pk/steps/CounterSteps.java)'"
+check "java: may not write the story runner" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester $pk/RunStoriesTest.java)'"
+check "java: may not write test config" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester src/test/resources/junit-platform.properties)'"
+check "java: may not write test support" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester $pk/support/TestApp.java)'"
+check "java: may not write page objects" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester $pk/pages/CounterPage.java)'"
+check "java: tests/unit/ is not a Java project's" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester tests/unit/x.test.js)'"
+check "java: nor the main code" bash -c "grep -q 'writes only unit tests' <<< '$(hook unit-tester src/main/java/sync/java/App.java)'"
+d=$TMP/ut
 (cd "$d" && .claude/own-task.sh --files tests/unit/x.test.js && echo "test('x', () => {});" > tests/unit/x.test.js) >/dev/null 2>&1
 out=$(jq -nc --arg c "$d" '{cwd: $c, agent_type: "unit-tester", stop_hook_active: false}' | bash "$d/.claude/hooks/commit-first.sh")
 check "must commit before it finishes" grep -q 'Commit your work before you finish' <<< "$out"
@@ -2109,6 +2120,8 @@ check "every face loaded" has "$W" 'await page.evaluate(() => Promise.all([...do
 check "before the story's script" test "$(grep -n 'document.fonts' "$W" | cut -d: -f1)" -lt "$(grep -n 'addScriptTag' "$W" | cut -d: -f1)"
 check "after the page is there" test "$(grep -n 'document.fonts' "$W" | cut -d: -f1)" -gt "$(grep -n 'page.goto' "$W" | cut -d: -f1)"
 check "with the reason" has "$W" "The canvas does not wait for a face it has not used yet"
+check "the design document says what came from Lightlag" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Five things from Lightlag'
+check "and the README" has "$KIT/README.md" "## Five things from Lightlag"
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
