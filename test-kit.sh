@@ -2278,7 +2278,9 @@ if [ -n "$FULL" ]; then
   check "a new Java project's full Docker run exits 0 too" test -f "$TMP/full-java.ok"
   check "Docker's own build check finds nothing in the Dockerfile" bash -c "cd '$TMP/full-js' && docker build --check -f .devcontainer/Dockerfile . 2>&1 | grep -q 'no warnings found'"
   check "neither manifest is in the image" docker run --rm --network=none full-js-test:latest sh -c 'test -d /opt/app/node_modules && ! test -e /opt/app/package.json && ! test -e /opt/app/package-lock.json'
-  check "no layer holds apt's lists" docker run --rm --network=none full-js-test:latest sh -c 'test -z "$(ls -A /var/lib/apt/lists 2>/dev/null)"'
+  # Debian's own image keeps three small InRelease files in apt's lists; what apt fetched for
+  # this image (the package lists, the .deb files) went to the cache mounts, not a layer.
+  check "no layer holds apt's package lists or downloads" docker run --rm --network=none full-js-test:latest sh -c '! ls /var/lib/apt/lists | grep -q _Packages && ! ls /var/cache/apt/archives 2>/dev/null | grep -q "\.deb$"'
 else
   echo "skip: building the changed image and running a project's tests in it needs --full"
 fi
