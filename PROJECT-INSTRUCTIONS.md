@@ -15,4 +15,4 @@ Work in <repo URL>. The repo's CLAUDE.md has the detailed rules; these are the h
 6. Merge to main locally and publish the app as an artifact so I can test it in claude.ai. Republish the existing artifact rather than making a new one.
 7. Do not push to GitHub until I say so.
 
-If the repo doesn't have the starter kit yet, copy it in first from the project files' claude-starter folder (./init.sh --type <type> <folder> "<Project Name>"; ./init.sh --list-types shows the types) and commit it on its own branch.
+If the repo doesn't have the starter kit yet, put it in first, on its own branch: clone the kit from https://github.com/ohagandavid/claude-kit, run ./init.sh --type <type> <folder> "<Project Name>" from it (./init.sh --list-types shows the types), and commit what it adds.

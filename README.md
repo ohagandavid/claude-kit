@@ -8,6 +8,8 @@ Lightlag or to games.
 
 ## Use it
 
+    git clone https://github.com/ohagandavid/claude-kit
+    cd claude-kit
     ./init.sh --list-types                        # js    JavaScript/HTML in the browser, no build step
                                                   # java  Java 21 web app, Gradle, Playwright and Cucumber-JVM
     ./init.sh --type js ~/code/my-app "My App"
@@ -18,11 +20,17 @@ Lightlag or to games.
 existing repo: it never overwrites a file, it lists the ones it skipped), puts the project's
 name in (`__PROJECT__` the name, `__project__` the slug, `__package__` and `__pkgpath__` a
 Java package made from the slug, in text and in paths), and starts a git repo if there isn't one. Without `--type` it asks in a terminal
-and makes a `js` project when nobody can answer (a script). `./test-kit.sh` tests the kit
-itself (a few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once and has each type's Playwright MCP server open a page, `--live` also runs one real Claude Code session on Haiku, 10 to 15 cents, to check where a subagent's worktree starts and what the hooks are sent). Then paste `PROJECT-INSTRUCTIONS.md` into the new claude.ai project's
+and makes a `js` project when nobody can answer (a script). Then paste `PROJECT-INSTRUCTIONS.md` into the new claude.ai project's
 instructions. The template carries a tiny placeholder app (a counter) whose story, screens,
 unit tests and design doc all pass, so the pipeline is proven before the first real request;
 replace it story first.
+
+`./test-kit.sh` tests the kit itself, with a stand-in for Claude Code, so nothing costs (a
+few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once and has each type's Playwright MCP server open a page, `--live` also runs one real Claude Code session on Haiku, 10 to 15 cents, to check where a subagent's worktree starts and what the hooks are sent).
+GitHub runs `./test-kit.sh` on every push and every pull request
+(`.github/workflows/test-kit.yml`: Ubuntu, Java 21, the Gradle runs included, read-only and
+with no secrets): a failing test fails the check, and the run's summary lists each `FAIL`
+line. `--full` and `--live` run only on a machine with Docker and Claude Code.
 
 ## An orchestra in a box
 

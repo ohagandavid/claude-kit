@@ -1,0 +1,57 @@
+# The kit's own tests on every push and every pull request: ./test-kit.sh, with its stand-in
+# for Claude Code, so nothing costs and no secret is needed. The full Docker runs and the live
+# check with the real Claude Code stay on a machine that has both.
+name: Kit tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test-kit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The whole history: one check compares what init.sh makes with the kit's last merge.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          # Gradle and the Java type's libraries, kept from one run to the next.
+          cache: gradle
+      - uses: actions/setup-node@v4
+        with:
+          # the design documents' generator, and Playwright's command line for the step below
+          node-version: '22'
+      - name: Chromium's system libraries
+        # The Java type's Gradle runs drive Chromium with Playwright for Java, which fetches the
+        # browser itself; the system libraries it needs come from apt, for the same version, and
+        # libatomic1 for the Node binary that Playwright for Java runs its driver with.
+        run: |
+          pw=$(sed -nE 's/^val playwrightVersion = "([^"]+)".*/\1/p' template/java/build.gradle.kts)
+          [ -n "$pw" ] || { echo "No playwrightVersion line in template/java/build.gradle.kts"; exit 1; }
+          npx --yes "playwright@${pw%.*}" install-deps chromium
+          sudo apt-get install -y --no-install-recommends libatomic1
+      - name: Run the kit's tests
+        run: |
+          set -o pipefail
+          ./test-kit.sh 2>&1 | tee test-kit.log
+      - name: Put the result in the run's summary
+        if: always()
+        run: |
+          {
+            echo "### Kit tests"
+            if [ ! -s test-kit.log ]; then
+              echo "The tests did not start: see the steps before."
+            else
+              grep -E '^Kit tests: ' test-kit.log || echo "The run stopped before its totals: see its log."
+              if grep -q '^FAIL \[' test-kit.log; then
+                echo
+                echo '````'
+                grep '^FAIL \[' test-kit.log
+                echo '````'
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
