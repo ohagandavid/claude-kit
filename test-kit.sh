@@ -2166,6 +2166,7 @@ check "it runs ./test-kit.sh as it is, the Gradle runs included" grep -qx './tes
 step_run "$W" "Chromium's system libraries" | head -n 1 > "$TMP/gh-pw.sh"; echo 'echo "$pw"' >> "$TMP/gh-pw.sh"
 pw=$(cd "$KIT" && bash "$TMP/gh-pw.sh" 2>/dev/null)
 check "Chromium's libraries, for the Java type's Playwright ($pw)" bash -c "test -n '$pw' && grep -qF 'val playwrightVersion = \"$pw\"' '$KIT/template/java/build.gradle.kts'"
+check "and libatomic1, for the Node that runs Playwright's driver" grep -qx 'sudo apt-get install -y --no-install-recommends libatomic1' <<< "$(step_run "$W" "Chromium's system libraries")"
 check "it may only read the repository" bash -c "grep -qx 'permissions:' <<< \"\$1\" && grep -qx '  contents: read' <<< \"\$1\" && ! grep -qE ':[[:space:]]*write' <<< \"\$1\"" _ "$WF"
 check "and keeps no credentials after the checkout" grep -qx '          persist-credentials: false' <<< "$WF"
 check "it uses no secrets" bash -c "! grep -qiE 'secrets|token' <<< \"\$1\"" _ "$WF"
