@@ -11,7 +11,8 @@
 #                             (fetching its browser, about 170 MB, if this machine lacks it)
 #   ./test-kit.sh --live      also run one real Claude Code session (Haiku, 10 to 15 cents) in a
 #                             scratch project, to check what only the real thing can show:
-#                             where a subagent's worktree starts and what the hooks are sent
+#                             where a subagent's worktree starts, what the hooks are sent, and
+#                             that an agent can load one of Docker's skills (on a machine with them)
 # Exit code 0 = all passed.
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
@@ -64,7 +65,7 @@ out=$("$KIT/init.sh" --list-types); rc=$?
 check "exits 0" test $rc -eq 0
 check "js line" grep -qx 'js  JavaScript/HTML in the browser, no build step' <<< "$out"
 check "one line per type" test "$(wc -l <<< "$out")" -eq "$(ls "$KIT"/template/*/TYPE | wc -l)"
-check "common is not a type" bash -c "! grep -q '^common' <<< '$out'"
+check "common is not a type" bash -c '! grep -q "^common" <<< "$1"' _ "$out"
 
 scenario "Without --type the kit asks, and defaults to js"
 if command -v script >/dev/null; then
@@ -76,7 +77,7 @@ else
   echo "skip: no 'script' command to fake a terminal"
 fi
 out=$(init "$TMP/quiet" "Quiet App" 2>&1)
-check "no terminal: no question" bash -c "! grep -q 'Project type?' <<< '$out'"
+check "no terminal: no question" bash -c '! grep -q "Project type?" <<< "$1"' _ "$out" # an argument: the steps printed may hold an apostrophe
 check "no terminal: js" has "$TMP/quiet/CLAUDE.md" "Project type: JavaScript/HTML"
 
 scenario "An unknown type is refused before anything is copied"
@@ -485,7 +486,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|docker-skills)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -1001,7 +1002,7 @@ git -C "$D" checkout -q -- CLAUDE.md
 
 scenario "The agents' files say the same as the hook ($PTYPE)"
 for a in reviewer planner story-writer; do
-  check "$a: plain Bash in tools" grep -qE '(^|, )Bash$' <<< "$(field "$A/$a.md" tools)"
+  check "$a: plain Bash in tools" grep -qE '(^|, )Bash(, |$)' <<< "$(field "$A/$a.md" tools)"
   check "$a: no scoped Bash left" bash -c "! grep -q 'Bash(' '$A/$a.md'"
   check "$a: names the hook" has "$A/$a.md" ".claude/hooks/agent-bash.sh"
 done
@@ -1109,7 +1110,7 @@ in=$(cat)
 cwd=$(jq -r '.cwd // empty' <<< "$in")
 jq -c --arg plan "$([ -f "$cwd/docs/plans/feature.json" ] && echo yes || echo no)" \
   --arg head "$(git -C "$cwd" log -1 --format=%s 2>/dev/null)" \
-  '{e: .hook_event_name, agent_type, cwd, cmd: .tool_input.command, plan: $plan, head: $head}' <<< "$in" >> "$PROBE_DIR/probe.log"
+  '{e: .hook_event_name, agent_type, cwd, tool: .tool_name, skill: .tool_input.skill, cmd: .tool_input.command, plan: $plan, head: $head}' <<< "$in" >> "$PROBE_DIR/probe.log"
 exit 0
 EOF
   chmod +x "$P/.claude/hooks/probe.sh"
@@ -1121,12 +1122,19 @@ EOF
   mkdir -p "$P/docs/plans"; echo "# Spec" > "$P/docs/plans/feature.md"
   echo '{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"tasks":[{"id":"a","title":"A","owns":["a.txt"],"prompt":"Write a.txt"}]}' > "$P/docs/plans/feature.json"
   (cd "$P" && git add -A && git commit -qm "The plan, never pushed") >/dev/null
+  # Docker's skills (tests/stories/docker-skills.feature): where this machine has the plugin,
+  # the implementer is also asked to load one with its Skill tool, as it would before changing
+  # a Dockerfile. A headless run gets the Skill tool the way a swarm worker does.
+  SKILL_STEP=
+  if "$REAL_CLAUDE" plugin list --json 2>/dev/null | jq -e 'any(.[]; (.id | startswith("docker-skills@")) and .enabled)' >/dev/null 2>&1; then
+    SKILL_STEP='   and then use the Skill tool, with the skill named exactly docker-skills:docker-build-strategies, and say in one line whether it loaded'
+  fi
   echo "live: one real Claude Code session on Haiku (a minute or two)..."
   # The scratch folder was never trusted, so the project's own allow rules don't apply to a
   # headless run: the few commands the two subagents need are allowed here instead.
-  (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim.' \
-    --model haiku --max-turns 12 --output-format json \
-    --allowedTools "Agent,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/result.json" 2> "$L/err.txt")
+  (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim.' \
+    --model haiku --max-turns 14 --output-format json \
+    --allowedTools "Agent,Skill,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/result.json" 2> "$L/err.txt")
   G=$L/probe.log; touch "$G"
   sent() { jq -c "select($1)" "$G" 2>/dev/null; }
   # live <what> <test...>: a check that, when it fails, prints what Claude Code really sent
@@ -1158,6 +1166,14 @@ EOF
   live "the implementer's cwd is its own worktree" test -n "$(sent '.e == "PreToolUse" and .agent_type == "implementer" and (.cwd | test("/\\.claude/worktrees/"))')"
   live "at its stop too" test -n "$(sent '.e == "SubagentStop" and .agent_type == "implementer" and (.cwd | test("/\\.claude/worktrees/"))')"
   live "the main session has no agent_type" test -n "$(sent '.e == "PreToolUse" and .agent_type == null')"
+
+  scenario "The live check shows a real agent loading a Docker skill"
+  if [ -n "$SKILL_STEP" ]; then
+    live "the implementer asked for docker-build-strategies with its Skill tool" test -n "$(sent '.e == "PreToolUse" and .agent_type == "implementer" and .tool == "Skill" and (.skill // "" | test("docker-build-strategies"))')"
+    live "and the skill loaded" test -n "$(sent '.e == "PostToolUse" and .agent_type == "implementer" and .tool == "Skill" and (.skill // "" | test("docker-build-strategies"))')"
+  else
+    echo "skip: live: this machine has no docker-skills plugin (claude plugin list), so no agent was asked to load a Docker skill. Get it with: claude plugin marketplace add docker/skills && claude plugin install docker-skills@docker"
+  fi
   echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
 
   scenario "The kit records the Claude Code version its live check passed on"
@@ -1864,7 +1880,7 @@ if [ -n "$FULL" ]; then
     d=$TMP/full-$t
     init --type "$t" "$d" "Full $t" >/dev/null
     (cd "$d" && git add -A && git commit -qm start) >/dev/null
-    if (cd "$d" && BASELINES=$TMP/baselines-$t env -u TEST_CMD -u QUICK_TEST_CMD ./docker-test.sh > "$TMP/full-$t.log" 2>&1); then ok; tail -n 8 "$TMP/full-$t.log"
+    if (cd "$d" && BASELINES=$TMP/baselines-$t env -u TEST_CMD -u QUICK_TEST_CMD ./docker-test.sh > "$TMP/full-$t.log" 2>&1); then ok; : > "$TMP/full-$t.ok"; tail -n 8 "$TMP/full-$t.log"
     else bad "./docker-test.sh failed:"; tail -n 30 "$TMP/full-$t.log"; fi
   done
 fi
@@ -1993,7 +2009,7 @@ moved 'sed -i "s/^model: .*/model: sonnet/" "$d/.claude/agents/designer.md"; sed
 moved 'sed -i "/^| Agent | Model | Effort/,/^\$/d" "$d/.claude/orchestra.md"' "no table" \
   'has no table with the columns Agent | Model | Effort'
 out=$("$LV/.claude/check-agents.sh" 2>&1)
-check "java: the screen-describer's row is not missing" bash -c "! grep -q screen-describer <<< '$out'"
+check "java: the screen-describer's row is not missing" bash -c '! grep -q screen-describer <<< "$1"' _ "$out"
 check "java: its row says where the type has one" grep -qE '^\| `screen-describer` .*\(where the project type has one\)' "$LV/.claude/orchestra.md"
 
 scenario "Every full test run checks the agents"
@@ -2122,6 +2138,177 @@ check "after the page is there" test "$(grep -n 'document.fonts' "$W" | cut -d: 
 check "with the reason" has "$W" "The canvas does not wait for a face it has not used yet"
 check "the design document says what came from Lightlag" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Five things from Lightlag'
 check "and the README" has "$KIT/README.md" "## Five things from Lightlag"
+
+# ---------- Docker work with Docker's own skills (tests/stories/docker-skills.feature) ----------
+DJ=$TMP/dock-js DV=$TMP/dock-java
+dock_js=$(init --type js "$DJ" "Dock Js" 2>&1); dock_java=$(init --type java "$DV" "Dock Java" 2>&1)
+# The 18 Docker commands that delete, kill or reset, and the 4 skills a project uses.
+DOCKER_ASKS=('docker system prune' 'docker container prune' 'docker image prune' 'docker volume prune' 'docker network prune' 'docker builder prune' 'docker buildx prune' 'docker rm' 'docker rmi' 'docker image rm' 'docker container rm' 'docker volume rm' 'docker network rm' 'docker kill' 'docker buildx rm' 'docker context rm' 'docker compose down' 'docker compose rm')
+plan1='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"tasks":[
+ {"id":"a","title":"A","owns":["a.txt"],"reads":[],"after":[],"prompt":"Write a.txt"}]}'
+for t in js java; do
+  D=$TMP/dock-$t S=$D/.claude/settings.json C=$D/CLAUDE.md A=$D/.claude/agents
+  out=$dock_js; [ $t = java ] && out=$dock_java
+  # CLAUDE.md's section on how the tests run (in Docker), as one line
+  sec=$(awk '/^## 2\. /{on=1; next} /^## /{on=0} on' "$C" | tr '\n' ' ' | tr -s ' ')
+  insec() { grep -qF -- "$1" <<< "$sec"; }
+
+  scenario "The project names the skills it needs ($t)"
+  check "valid JSON" jq -e . "$S"
+  check "Docker's marketplace is the GitHub repository docker/skills" jq -e '.extraKnownMarketplaces.docker.source == {"source": "github", "repo": "docker/skills"}' "$S"
+  check "the plugin docker-skills@docker is turned on" jq -e '.enabledPlugins == {"docker-skills@docker": true}' "$S"
+  check "no version is pinned: the skills follow Docker's releases" jq -e '.extraKnownMarketplaces.docker.source | has("ref") | not' "$S"
+  check "nothing of the skills is copied into the project" bash -c "! find '$D' -path '$D/.git' -prune -o -name 'docker-*' -path '*/.claude/*' -print | grep -q ."
+  check "its own three skills are all it carries" test "$(ls "$D/.claude/skills" | tr '\n' ' ')" = "ship-it story-first sync-from-kit "
+
+  scenario "The project says how to get them, once per machine ($t)"
+  for c in 'claude plugin marketplace add docker/skills' 'claude plugin install docker-skills@docker'; do
+    check "printed after init: $c" grep -qF -- "  $c " <<< "$out"
+    check "CLAUDE.md: $c" insec "\`$c\`"
+  done
+  check "printed: once per machine" grep -qF 'once per machine, with the next line' <<< "$out"
+  check "printed: not needed with the plugin on in claude.ai" grep -qF 'neither is needed if the plugin is on in your claude.ai account: cloud and terminal sessions have it already' <<< "$out"
+  check "CLAUDE.md: once per machine" insec 'with the two commands that fetch them, once per machine'
+  check "CLAUDE.md: an owner with the plugin on in claude.ai needs neither" insec 'An owner who has turned the plugin on in claude.ai has it already, in cloud sessions and in the terminal, and needs neither.'
+  check "CLAUDE.md: installing is the owner's step" insec "Installing is the owner's step: don't run them yourself."
+  check "the settings let Claude run no plugin command unasked" bash -c "! jq -r '.permissions.allow[]' '$S' | grep -qE 'claude plugin|Bash\(claude'"
+
+  scenario "A session without the skills says so ($t)"
+  check "tell the owner, with the two commands" insec '**No `docker-skills` skill in your list?** Tell the owner the skills are missing, with the two commands'
+  check "go on with care, and claim no skill that was not used" insec 'Then go on with care, and never say a skill was used when it was not.'
+
+  scenario "CLAUDE.md says which skill goes with which Docker work ($t)"
+  check "where it says how the tests run in Docker" insec "**Docker work is done with Docker's own skills**"
+  check "the plugin and where it comes from" insec 'the plugin `docker-skills`, from github.com/docker/skills'
+  check "the test image and how docker-test.sh runs it" grep -qE '\| Changing the test image \(.*\) or how `docker-test\.sh` runs it \| `docker-build-strategies` \|' <<< "$sec"
+  check "something new in Docker" insec '| Putting something new into Docker: a first Dockerfile, a database, another service | `docker-project-foundations` |'
+  check "a compose.yaml" insec '| Writing or changing a `compose.yaml` | `docker-compose-patterns` |'
+  check "a command that deletes" insec '| Any Docker command that deletes, kills or resets | `docker-destructive-guardrails` |'
+  check "four rows, one per skill" test "$(grep -oE '\| `docker-[a-z-]+` \|' <<< "$sec" | sort -u | wc -l)" -eq 4
+  check "before the work, not after" insec 'Load the skill with the Skill tool before the work, not after'
+  check "a plain test run needs none" insec 'A plain test run (`./docker-test.sh`) needs no skill.'
+  if [ $t = js ]; then check "js names its own Docker files" insec '(`.devcontainer/Dockerfile`, `.dockerignore`)'
+  else check "java says it has no Dockerfile yet" insec "the project has neither yet, it tests in Playwright's own Java image"; fi
+
+  scenario "The agents that plan, change and review Docker files can load a skill ($t)"
+  for a in planner implementer reviewer; do
+    check "$a has the Skill tool" grep -qE '(^|, )Skill$' <<< "$(field "$A/$a.md" tools)"
+    check "$a: its file says when to load which skill" grep -qE '`docker-(build-strategies|project-foundations)`' "$A/$a.md"
+    check "$a: with the Skill tool" says "$A/$a.md" 'with the Skill tool'
+    check "$a: and what to do without the skills" says "$A/$a.md" 'have no `docker-skills` skill'
+  done
+  for f in "$A"/*.md; do
+    a=$(basename "$f" .md); case $a in planner|implementer|reviewer) continue ;; esac
+    check "$a is as it was: no Skill tool" bash -c '! grep -qw Skill <<< "$1"' _ "$(field "$f" tools)"
+  done
+  check "the planner names the skill for something new in Docker" says "$A/planner.md" 'load Docker'"'"'s skill `docker-project-foundations` with the Skill tool before you plan it'
+  check "the implementer loads the skill before it changes the file" says "$A/implementer.md" 'with the Skill tool before you change the file, and follow it'
+  check "the orchestra says who loads them" says "$D/.claude/orchestra.md" '`planner`, `implementer` and `reviewer` have the Skill tool'
+  # a headless swarm worker and its reviewer, as the swarm scripts really start them
+  W=$(PTYPE=$t newproj dock-sw-$t <<< "$plan1")
+  (cd "$W" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1 && ./review-swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+  wcall=$(grep -v ' review ' "$FAKE/log" | grep -m1 ' a '); wallowed=${wcall#*--allowedTools }; wallowed=${wallowed%% --disallowedTools*}
+  rcall=$(grep -m1 ' review ' "$FAKE/log"); rallowed=${rcall#*--allowedTools }; rallowed=${rallowed%% *}
+  check "a headless swarm worker may load a skill" grep -qE '(^|,)Skill(,|$)' <<< "$wallowed"
+  check "and so may its reviewer, which still cannot write or run anything" test "$rallowed" = "Read,Glob,Grep,Skill"
+
+  scenario "The reviewer holds a Docker change to the skill ($t)"
+  R=$A/reviewer.md
+  check "a check of its own for Docker files" says "$R" '9. **Docker files** (a Dockerfile, `.dockerignore`, a `compose.yaml`, `docker-test.sh`)'
+  check "loads the skill for that file and reads the diff against it" says "$R" 'load the skill for that file with the Skill tool'
+  check "names the two skills" says "$R" '`docker-build-strategies` for an image and how it is run, `docker-compose-patterns` for a `compose.yaml`'
+  check "rejects what breaks a rule, unless a comment says why" says "$R" "Reject what breaks one of the skill's rules, unless a comment beside the line says why."
+
+  scenario "The test-runner never cleans Docker up to make a run start ($t)"
+  T=$A/test-runner.md
+  check "full, stuck or missing" says "$T" 'Never clean Docker up to make a run start, whether Docker is full, stuck or missing'
+  check "reports it and removes nothing" says "$T" 'Report it and remove nothing'
+  check "still in one line with the error" says "$T" "If the run couldn't start (Docker, missing tool), say so in one line with the error."
+
+  scenario "A Docker command that deletes asks the owner first ($t)"
+  for c in "${DOCKER_ASKS[@]}"; do check "asks before: $c" jq -e --arg r "Bash($c:*)" '.permissions.ask | index($r)' "$S"; done
+  check "18 Docker commands ask" test "$(jq '[.permissions.ask[] | select(startswith("Bash(docker "))] | length' "$S")" -eq 18
+  check "none of them is also allowed" bash -c "! jq -r '.permissions.allow[]' '$S' | grep -q '^Bash(docker '"
+  check "CLAUDE.md: Claude Code asks in every permission mode" insec 'The settings make Claude Code ask, in every permission mode'
+  check "CLAUDE.md: say first exactly what will be lost" insec 'Before you ask, say exactly what will be lost, as the `docker-destructive-guardrails` skill has it.'
+  check "CLAUDE.md: never to make a test run start" insec 'Never clean Docker up to make a test run start'
+
+  scenario "The tests still run without a question ($t)"
+  check "docker-test.sh is still allowed" jq -e '.permissions.allow | index("Bash(./docker-test.sh:*)")' "$S"
+  check "and nothing asks about it" bash -c "! jq -r '.permissions.ask[], .permissions.deny[]' '$S' | grep -q 'docker-test'"
+  check "its own container goes when the run ends" grep -qE '^(exec )?docker run --rm ' "$D/docker-test.sh"
+  check "it removes nothing else of Docker's" bash -c "! grep -vE '^ *#' '$D/docker-test.sh' | grep -qE 'docker +((system|image|container|volume|network|builder|buildx|compose) +)?(prune|rm|rmi|kill|down)( |\$)'"
+  check "a headless swarm worker cannot run docker at all" bash -c '! grep -qE "Bash\(docker[ :]" <<< "$1"' _ "$wallowed"
+done
+
+scenario "The js test image follows the build skill"
+F=$DJ/.devcontainer/Dockerfile
+check "starts with the syntax line" test "$(head -n1 "$F")" = '# syntax=docker/dockerfile:1'
+check "two stages, both named" test "$(grep -c '^FROM ' "$F")" -eq 2 -a "$(grep -cE '^FROM [^ ]+ AS (deps|test)$' "$F")" -eq 2
+check "npm reads package.json from a mount" grep -qF -- '--mount=type=bind,source=package.json,target=package.json' "$F"
+check "and package-lock.json" grep -qF -- '--mount=type=bind,source=package-lock.json,target=package-lock.json' "$F"
+check "neither is copied into a layer" bash -c "! grep -E '^(COPY|ADD) ' '$F' | grep -q 'package'"
+check "only the packages come over from the npm stage" grep -qx 'COPY --link --from=deps /opt/app/node_modules /opt/app/node_modules' "$F"
+check "what npm downloads goes to a cache mount" grep -qF -- '--mount=type=cache,target=/root/.npm' "$F"
+check "what apt downloads too, both times apt runs" test "$(grep -cF -- '--mount=type=cache,target=/var/cache/apt,sharing=locked' "$F")" -eq 2 -a "$(grep -cF -- '--mount=type=cache,target=/var/lib/apt,sharing=locked' "$F")" -eq 2
+check "so no layer cleans up after apt" bash -c "! grep -q '/var/lib/apt/lists' '$F'"
+check "the base images stay pinned to a version" test "$(grep -cE '^FROM (node:22-trixie-slim|debian:trixie-slim) ' "$F")" -eq 2
+check "the folder is set before anything runs in the image" test "$(grep -n '^WORKDIR /work$' "$F" | cut -d: -f1)" -lt "$(grep -n '^RUN --mount=type=cache,target=/var/cache/apt' "$F" | head -n1 | cut -d: -f1)"
+check ".dockerignore still lets in only the two npm manifests" test "$(grep -vE '^#|^$' "$DJ/.dockerignore" | tr '\n' ' ')" = '* !package.json !package-lock.json '
+check "docker-test.sh builds it with BuildKit, which the mounts need" grep -qF 'DOCKER_BUILDKIT=1 docker build -q' "$DJ/docker-test.sh"
+check "the image's tag still follows the Dockerfile" grep -qF 'cat .devcontainer/Dockerfile package.json package-lock.json | sha1sum' "$DJ/docker-test.sh"
+check "the file says whose rules it follows" says "$F" 'the docker-build-strategies skill, from # github.com/docker/skills'
+
+scenario "What differs from the skill says why, in the file"
+check "js: the image sets no user of its own" bash -c "! grep -q '^USER ' '$F'"
+check "js: and says why" says "$F" "No USER line, on purpose: docker-test.sh always runs the container as the owner's own user"
+check "js: what a run writes is the owner's" says "$F" 'so what a run writes into the mounted worktree is theirs'
+check "js: docker-test.sh does run it as the owner" grep -qF -- '--user "$(id -u):$(id -g)"' "$DJ/docker-test.sh"
+check "js: no ENTRYPOINT, EXPOSE or label, each with its reason" says "$F" 'No ENTRYPOINT, EXPOSE or source label either: docker-test.sh names the command for each # run, nothing in the container listens'
+check "java: keeps the host's network and shared memory" grep -qF -- '--ipc=host --network=host' "$DV/docker-test.sh"
+check "java: why the host's network" has "$DV/docker-test.sh" '# --network=host: runs in several worktrees share the Gradle cache'
+check "java: why the host's shared memory" has "$DV/docker-test.sh" '# --ipc=host: Chromium keeps its pages in shared memory'
+check "java: runs as the owner too" grep -qF -- '--user "$(id -u):$(id -g)"' "$DV/docker-test.sh"
+check "java: its image is pinned to Playwright's version" grep -qF 'IMAGE=mcr.microsoft.com/playwright/java:v$PW-noble' "$DV/docker-test.sh"
+check "what stays is listed for the owner" has "$KIT/docs/design.md" 'What the read of the Docker files left as it is'
+
+scenario "The changed image still passes"
+if [ -n "$FULL" ]; then
+  check "a new js project builds its image and its full Docker run exits 0" test -f "$TMP/full-js.ok"
+  check "a new Java project's full Docker run exits 0 too" test -f "$TMP/full-java.ok"
+  check "Docker's own build check finds nothing in the Dockerfile" bash -c "cd '$TMP/full-js' && docker build --check -f .devcontainer/Dockerfile . 2>&1 | grep -q 'no warnings found'"
+  check "neither manifest is in the image" docker run --rm --network=none full-js-test:latest sh -c 'test -d /opt/app/node_modules && ! test -e /opt/app/package.json && ! test -e /opt/app/package-lock.json'
+  check "no layer holds apt's lists" docker run --rm --network=none full-js-test:latest sh -c 'test -z "$(ls -A /var/lib/apt/lists 2>/dev/null)"'
+else
+  echo "skip: building the changed image and running a project's tests in it needs --full"
+fi
+
+scenario "Work on the kit's Docker files uses the skills too"
+K=$KIT/.claude/skills/add-project-type/SKILL.md
+check "kit CLAUDE.md: a Docker file under template/ is changed with the skill loaded" says "$KIT/CLAUDE.md" 'is changed with the `docker-build-strategies` skill loaded'
+check "kit CLAUDE.md: and proved with --full" says "$KIT/CLAUDE.md" '`./test-kit.sh --full` proves the change'
+check "add-project-type: a new type's Docker files" says "$K" '`docker-project-foundations` first, then `docker-build-strategies`'
+check "add-project-type: a new type's settings keep Docker's skills" says "$K" '`docker-skills@docker` under `enabledPlugins`'
+check "the kit's own rule stays in the kit" bash -c "! grep -q 'Docker files with Docker' '$DJ/CLAUDE.md'"
+
+scenario "The live check shows a real agent loading a Docker skill"
+# The loading itself is checked in the live session (--live), above; here, that it is set up.
+check "the live session gets the Skill tool as a swarm worker does" grep -qF -- '--allowedTools "Agent,Skill,' "$KIT/test-kit.sh"
+check "it asks for the skill only where the machine has the plugin" grep -qF 'plugin list --json' "$KIT/test-kit.sh"
+check "and says so when it is skipped, with the commands that fetch it" grep -qF 'skip: live: this machine has no docker-skills plugin' "$KIT/test-kit.sh"
+check "the script's head says what the live check shows" grep -qE '^#  .*that an agent can load one of Docker.s skills' "$KIT/test-kit.sh"
+
+scenario "The design document and the README say it"
+for f in "$KIT/README.md" "$KIT/docs/design.md"; do
+  n=$(basename "$f")
+  check "$n: its own section" grep -qE "^## Docker work, with Docker's own skills" "$f"
+  check "$n: what the skills are" says "$f" 'github.com/docker/skills'
+  check "$n: how a project gets them" says "$f" 'claude plugin install docker-skills@docker'
+  check "$n: which agents load them" says "$f" '`planner`, `implementer` and `reviewer`'
+  check "$n: which commands ask first" says "$f" 'docker system prune'
+  for k in docker-build-strategies docker-project-foundations docker-compose-patterns docker-destructive-guardrails; do check "$n: names $k" has "$f" "$k"; done
+done
+check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'docker-destructive-guardrails'
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

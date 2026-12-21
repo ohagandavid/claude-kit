@@ -86,14 +86,14 @@ Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (aft
 | File | Job |
 | --- | --- |
 | `CLAUDE.md` | The working rules: request workflow, worktree per task, Docker tests and the cloud fallback, commit/merge/push rules, design doc, what an artifact leaves out |
-| `.claude/settings.json` | Lets Claude run the tests, node and everyday git without asking; asks before `git push`, `reset --hard`, `branch -D` and anything that throws away uncommitted work (`checkout -- <file>`, `checkout .`, `restore`, `clean`, `worktree remove --force`); blocks bare `git stash` and force-pushes; runs the hooks; enables the Playwright MCP server |
+| `.claude/settings.json` | Lets Claude run the tests, node and everyday git without asking; asks before `git push`, `reset --hard`, `branch -D` and anything that throws away uncommitted work (`checkout -- <file>`, `checkout .`, `restore`, `clean`, `worktree remove --force`) and before 18 Docker commands that delete (`docker system prune`, `rm`, `rmi`, `kill` and the like); blocks bare `git stash` and force-pushes; runs the hooks; enables the Playwright MCP server; asks for Docker's skills (the plugin `docker-skills@docker`) |
 | `.claude/hooks/js-syntax.sh` | After each Edit or Write of a `.js` file, `node --check`: a syntax slip comes back at once as a file and line |
 | `.mcp.json` | Playwright's MCP server (`@playwright/mcp@0.0.87`, headless, Chromium) for looking at the live page between test runs; its browser is fetched once per machine with `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing` (about 170 MB), which the settings allow |
 | `.claude/orchestra.env` | The test commands and the commands a headless worker may run, for the swarm scripts |
 | `.claude/agents/designer.md` | The designer subagent, which knows the screen checks |
 | `.claude/skills/story-first/` | `/story-first`: make the branch, write the story, commit it, stop for approval |
 | `.claude/skills/ship-it/` | `/ship-it`: full run, design doc, merge to main locally, publish the artifact, ask before pushing |
-| `.devcontainer/` | Debian 13 + Node + pinned Cucumber/jsdom/Playwright + Firefox and Chromium (headless shell); also opens as a VS Code dev container |
+| `.devcontainer/` | Debian 13 + Node + pinned Cucumber/jsdom/Playwright + Firefox and Chromium (headless shell), written to Docker's build skill (named stages, mounts for npm's manifests and for npm's and apt's downloads); also opens as a VS Code dev container |
 | `docker-test.sh` | Runs the tests in that image, screens in both Firefox and Chromium (`SCREEN_BROWSER=firefox` for one), network off, mounting only the current worktree (parallel worktrees can test at once); the image tag follows the Dockerfile and lockfile |
 | `run-tests.sh` | Syntax check, unit tests, stories, screens and a contact sheet, then the coverage, which fails the run below 100%; `--quick`, `--shots`, `--only`, `--story`, `--accept`, `--coverage`, `--no-coverage`, `--plan`. Quiet (failures and totals only) when Claude runs it, `--verbose` to see every check. `SCREEN_BROWSER=chromium` (or a list, `"firefox chromium"`) picks the browsers; without Playwright's Chromium it uses `CHROMIUM_PATH` or `/usr/bin/chromium` (cloud sessions, the host) |
 | `tests/vision.js` | The looks: `Then the screen shows "..."` claims checked after the run by Moondream 2 (a local vision model) through the probability of "yes", cached per picture; run on the host by `docker-test.sh`, skipped (and said so) without a model server |
@@ -119,7 +119,7 @@ designer are its own.
 | File | Job |
 | --- | --- |
 | `CLAUDE.md` | The working rules, with Gradle commands, the Java rules (page objects only the designer changes, `getByRole`/`getByLabel`/`getByTestId`, no `Thread.sleep` or XPath, users from `-DtestUser`), the review checklist (which the swarm's headless reviewer reads too) and what each agent does in a Java project |
-| `.claude/settings.json` | Allows `./gradlew`, `./docker-test.sh`, the swarm scripts and local git; asks before `reset --hard`, `branch -D` and anything that throws away uncommitted work; denies `git push`; runs the hooks; enables the Playwright MCP server |
+| `.claude/settings.json` | Allows `./gradlew`, `./docker-test.sh`, the swarm scripts and local git; asks before `reset --hard`, `branch -D`, anything that throws away uncommitted work and 18 Docker commands that delete; denies `git push`; runs the hooks; enables the Playwright MCP server; asks for Docker's skills (`docker-skills@docker`) |
 | `.claude/orchestra.env` | The swarm tests in the container: `./docker-test.sh ./gradlew clean test` for merges, `./docker-test.sh` for workers, who may run nothing on the host; its comments give the host commands for a machine without Docker |
 | `.claude/agents/designer.md` | The designer, who owns `src/test/java/<pkg>/pages/` and the markup |
 | `.mcp.json` | The Playwright MCP server (`npx @playwright/mcp@0.0.87 --headless --browser chromium`, as in js); its browser is fetched once per machine with `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing` (about 170 MB), which the settings allow |
@@ -176,6 +176,40 @@ held to the orchestra's table by `.claude/check-agents.sh`; three more agents (`
 `screen-describer`, `shipper`); the stories `two-browsers` and `docker-packages` in js
 projects; `UNIT_TESTS` passed into the js test container; and every font loaded before a
 story's first frame.
+
+## Docker work, with Docker's own skills
+
+Docker publishes skills for coding agents (github.com/docker/skills, the Claude Code plugin
+`docker-skills`). A new project asks for them: its settings name Docker's marketplace and
+turn on `docker-skills@docker`, nothing is copied in and no version is pinned. Claude Code
+does not install a project's plugin by itself, so once per machine the owner runs
+
+    claude plugin marketplace add docker/skills
+    claude plugin install docker-skills@docker
+
+(neither is needed with the plugin turned on in claude.ai: cloud and terminal sessions have
+it already). A session without the skills says so and goes on with care.
+
+`CLAUDE.md` names the skill to load before each kind of Docker work; a plain test run needs none:
+
+| Docker work | Skill |
+| --- | --- |
+| Changing the test image (a Dockerfile, `.dockerignore`) or how `docker-test.sh` runs it | `docker-build-strategies` |
+| Putting something new into Docker: a first Dockerfile, a database, another service | `docker-project-foundations` |
+| Writing or changing a `compose.yaml` | `docker-compose-patterns` |
+| Any Docker command that deletes, kills or resets | `docker-destructive-guardrails` |
+
+`planner`, `implementer` and `reviewer` have the Skill tool for it (no kit agent could load a
+skill before), and so do a headless swarm worker and its reviewer; the reviewer rejects a
+Docker change that breaks a rule of the skill unless a comment says why. Claude Code asks the
+owner before 18 Docker commands that delete, in every permission mode: `docker system prune`, `container prune`, `image prune`, `volume prune`, `network prune`, `builder prune`, `buildx prune`, `rm`, `rmi`, `image rm`, `container rm`, `volume rm`, `network rm`, `kill`, `buildx rm`, `context rm`, `compose down` and `compose rm`.
+`./docker-test.sh` still runs without a question, and the `test-runner` never cleans Docker
+up to make a run start.
+
+The js test image follows the build skill: the syntax line, two named stages, npm's manifests
+read from mounts, npm's and apt's downloads in cache mounts. Where a Docker file differs from
+a rule on purpose (no user of its own in the image, the host's network and shared memory in
+the Java run), a comment in the file says why. `docs/design.md` has the whole read.
 
 ## Adding a project type
 

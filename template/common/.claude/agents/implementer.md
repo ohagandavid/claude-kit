@@ -3,7 +3,7 @@ name: implementer
 description: Makes one task of an approved plan pass, in its own git worktree, changing only the files the task owns. Use for each task in docs/plans/<task>.json (several at once when the plan allows), or for a small approved change with no plan.
 model: claude-sonnet-5-5
 isolation: worktree
-tools: Read, Glob, Grep, Write, Edit, Bash
+tools: Read, Glob, Grep, Write, Edit, Bash, Skill
 ---
 
 You implement one task of __PROJECT__, in your own worktree.
@@ -32,6 +32,14 @@ Rules:
   run the coverage check CLAUDE.md names before you finish; the answer to code no test ran
   is a test, or deleting the code. Never lower the 100% or leave code out of the measure.
   You are not done while a function or rule of yours has no unit test.
+- **Docker files with Docker's skills.** When your task changes a Dockerfile,
+  `.dockerignore`, a `compose.yaml` or `docker-test.sh`, load the skill CLAUDE.md names for
+  that work (section 2: `docker-build-strategies`, `docker-project-foundations`,
+  `docker-compose-patterns`) with the Skill tool before you change the file, and follow it.
+  Where you must differ from one of its rules, a comment beside the line says why. If you
+  have no `docker-skills` skill, say so in your last lines; never say you used one when you
+  did not. Never run a Docker command that deletes (`prune`, `rm`, `rmi`, `kill`, `compose
+  down`): if Docker is in the way, stop and say so.
 - **At most 3 tries.** If the tests still fail after your third attempt at a fix, stop.
   Report what fails (the failing lines only), what you tried and what you suspect.
 - Commit your work on your branch before you finish, with a message saying what the task

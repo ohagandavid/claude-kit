@@ -102,6 +102,13 @@ the unit tests with the code), then `test-runner` and `reviewer`.
   and `status` for the reviewer, `log`, `diff` and `status` for the planner, `status`, `log`,
   `add` and `commit` for the story-writer. One command per call, no pipe, redirect, `&&` or
   `;`. (The commands listed in an agent's `tools:` limit nothing in Claude Code; the hook does.)
+- **Docker work with Docker's skills.** `planner`, `implementer` and `reviewer` have the Skill
+  tool, and load the skill CLAUDE.md names (section 2) before they plan, change or review a
+  Docker file (a Dockerfile, `.dockerignore`, a `compose.yaml`, `docker-test.sh`); a headless
+  swarm worker and its reviewer may too. The other agents change no Docker file and have no
+  Skill tool. Nobody cleans Docker up to get past a failure: a Docker command that deletes
+  asks the owner first (the settings), and the `test-runner` reports a Docker that is full or
+  stuck and removes nothing.
 - **Subagent worktrees start from here.** The settings (`worktree.baseRef: "head"`) start a
   `unit-tester`'s, `implementer`'s or `designer`'s worktree from the session's last commit, so it has the story
   and the plan whether or not they were pushed. Commit the plan before you start one.
