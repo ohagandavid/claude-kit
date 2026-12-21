@@ -2213,7 +2213,8 @@ plan_session='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md
  {"id":"notes","title":"Notes","owns":["notes.txt"],"reads":[],"after":[],"prompt":"Write notes.txt","issue":10},
  {"id":"art","title":"Art","owns":["art.txt"],"reads":[],"after":["hooks"],"prompt":"Write art.txt","issue":11}]}'
 worker_ran() { grep -qE "^[^ ]+ [^ ]+  $1 " "$FAKE/log" 2>/dev/null; }   # a worker (not a reviewer) on task $1
-comment_on() { grep "^issue comment $1 " "$GHLOG" | cut -f2- | sed 's/\\n/\n/g'; }   # what was posted on issue $1
+# what was posted on issue $1, byte for byte: a comment split inside a character must still show
+comment_on() { grep -a "^issue comment $1 " "$GHLOG" | cut -f2- | LC_ALL=C sed 's/\\n/\n/g'; }
 contains() { case $1 in *"$2"*) return 0 ;; esac; return 1; }
 
 scenario "The planner keeps those files in a task of their own"
