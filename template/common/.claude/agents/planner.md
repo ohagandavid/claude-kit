@@ -44,6 +44,11 @@ Rules for the graph:
 - Every file a task changes is in exactly one task's `owns`. A path ending in `/` owns
   everything under it. Shared files (index.html, style.css, a shared steps file) get one
   owner; the others name what they need from it in the contract.
+- **Files a headless worker can't write go in a task of their own.** Claude Code refuses a
+  headless worker anything under `.claude/` (agents, hooks, settings, the orchestra) and
+  `.mcp.json`, so the swarm can't do a task that owns them. Give those files to a task that
+  owns nothing else, and say in its section of the spec that it is done in the session; the
+  other tasks can still be swarmed.
 - `after` lists the tasks whose merged work a task needs. Leave it empty when a task only
   needs the contract: that is what lets tasks run at once.
 - Keep `reads` to the two to five files a task truly needs. Workers see nothing else.

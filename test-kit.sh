@@ -160,8 +160,9 @@ case $b in
     [ "$b" = stray ] && echo stray > stray.txt
     [ "$b" = badtest ] && echo FAIL >> "$own"
     [ "$b" = "badtest-$model" ] && echo FAIL >> "$own"
-    git add -A . && git commit -qm "task $id" && reply "DONE
-committed" ;;
+    if [ -f "$FAKE/report-$id" ]; then r=$(cat "$FAKE/report-$id"); else r="DONE
+committed"; fi
+    git add -A . && git commit -qm "task $id" && reply "$r" ;;
 esac
 EOF
 chmod +x "$TMP/bin/claude"
@@ -2176,33 +2177,143 @@ check "never the real Claude: nothing installs it, no key" bash -c "! grep -qiE 
 scenario "A failing test shows on GitHub"
 # The two steps' own lines, run as GitHub runs a step that names no shell (bash -e), beside a
 # stand-in test-kit.sh
-GH=$TMP/gh-run; mkdir -p "$GH"
-step_run "$W" "Run the kit's tests" > "$GH/tests.sh"
-step_run "$W" "Put the result in the run's summary" > "$GH/summary.sh"
+GHRUN=$TMP/gh-run; mkdir -p "$GHRUN"
+step_run "$W" "Run the kit's tests" > "$GHRUN/tests.sh"
+step_run "$W" "Put the result in the run's summary" > "$GHRUN/summary.sh"
 check "the summary is written even when the tests fail" grep -qx '        if: always()' <<< "$(step "$W" "Put the result in the run's summary")"
 gh_run() { # gh_run <stand-in's lines...>: both steps; prints the test step's exit code
-  printf '%s\n' '#!/usr/bin/env bash' "$@" > "$GH/test-kit.sh"; chmod +x "$GH/test-kit.sh"; rm -f "$GH/summary.md" "$GH/test-kit.log"
-  (cd "$GH" && bash -e tests.sh >/dev/null 2>&1); echo $?
-  (cd "$GH" && GITHUB_STEP_SUMMARY=$GH/summary.md bash -e summary.sh >/dev/null 2>&1)
+  printf '%s\n' '#!/usr/bin/env bash' "$@" > "$GHRUN/test-kit.sh"; chmod +x "$GHRUN/test-kit.sh"; rm -f "$GHRUN/summary.md" "$GHRUN/test-kit.log"
+  (cd "$GHRUN" && bash -e tests.sh >/dev/null 2>&1); echo $?
+  (cd "$GHRUN" && GITHUB_STEP_SUMMARY=$GHRUN/summary.md bash -e summary.sh >/dev/null 2>&1)
 }
 rc=$(gh_run 'echo "FAIL [One scenario] its first check"' 'echo "skip: a thing not on this machine"' 'echo "FAIL [Another scenario] a check (and why)"' 'echo "Kit tests: 5 passed, 2 failed."' 'exit 1')
 check "the check fails ($rc)" test "$rc" -ne 0
-check "the summary gives the totals" grep -qx 'Kit tests: 5 passed, 2 failed.' "$GH/summary.md"
-check "and each FAIL line" bash -c "grep -qxF 'FAIL [One scenario] its first check' '$GH/summary.md' && grep -qxF 'FAIL [Another scenario] a check (and why)' '$GH/summary.md'"
-check "as they are, in a code block" awk '/^````$/ { n++ } /^FAIL \[/ && n != 1 { bad = 1 } END { exit bad || n != 2 }' "$GH/summary.md"
-check "and nothing else of the log" bash -c "! grep -q 'skip:' '$GH/summary.md'"
+check "the summary gives the totals" grep -qx 'Kit tests: 5 passed, 2 failed.' "$GHRUN/summary.md"
+check "and each FAIL line" bash -c "grep -qxF 'FAIL [One scenario] its first check' '$GHRUN/summary.md' && grep -qxF 'FAIL [Another scenario] a check (and why)' '$GHRUN/summary.md'"
+check "as they are, in a code block" awk '/^````$/ { n++ } /^FAIL \[/ && n != 1 { bad = 1 } END { exit bad || n != 2 }' "$GHRUN/summary.md"
+check "and nothing else of the log" bash -c "! grep -q 'skip:' '$GHRUN/summary.md'"
 rc=$(gh_run 'echo "Kit tests: 7 passed, 0 failed."')
 check "a run that passes passes the check ($rc)" test "$rc" -eq 0
-check "with its totals and no FAIL line" bash -c "grep -qx 'Kit tests: 7 passed, 0 failed.' '$GH/summary.md' && ! grep -q 'FAIL' '$GH/summary.md'"
+check "with its totals and no FAIL line" bash -c "grep -qx 'Kit tests: 7 passed, 0 failed.' '$GHRUN/summary.md' && ! grep -q 'FAIL' '$GHRUN/summary.md'"
 rc=$(gh_run 'echo "FAIL [One scenario] its first check"' 'exit 143')
 check "a run cut short fails the check ($rc)" test "$rc" -ne 0
-check "and its summary says it stopped before its totals" bash -c "grep -qF 'stopped before its totals' '$GH/summary.md' && grep -qxF 'FAIL [One scenario] its first check' '$GH/summary.md'"
+check "and its summary says it stopped before its totals" bash -c "grep -qF 'stopped before its totals' '$GHRUN/summary.md' && grep -qxF 'FAIL [One scenario] its first check' '$GHRUN/summary.md'"
 
 scenario "The heavy runs stay on a machine with Docker and Claude Code"
 check "the README says GitHub runs ./test-kit.sh on every push" has "$KIT/README.md" 'GitHub runs `./test-kit.sh` on every push'
 check "--full and --live only on a machine with Docker and Claude Code" has "$KIT/README.md" '`--full` and `--live` run only on a machine with Docker and Claude Code.'
 check "the kit's CLAUDE.md: look at GitHub's run after a push" has "$KIT/CLAUDE.md" 'gh run list'
 check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'On every push and every pull request, GitHub runs'
+
+# ---------- Tasks a headless worker can't do, and brief reports (tests/stories/session-tasks.feature) ----------
+# A published plan: "hooks" owns a file under .claude/, the others own ordinary files.
+plan_session='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"issues":{"repo":"david/shop","tracking":9},"tasks":[
+ {"id":"hooks","title":"Score hook","owns":[".claude/hooks/score.sh"],"reads":[],"after":[],"prompt":"Add the score hook","issue":7},
+ {"id":"board","title":"Board","owns":["js/board.js"],"reads":[],"after":[],"prompt":"Write js/board.js","issue":8},
+ {"id":"notes","title":"Notes","owns":["notes.txt"],"reads":[],"after":[],"prompt":"Write notes.txt","issue":10},
+ {"id":"art","title":"Art","owns":["art.txt"],"reads":[],"after":["hooks"],"prompt":"Write art.txt","issue":11}]}'
+worker_ran() { grep -qE "^[^ ]+ [^ ]+  $1 " "$FAKE/log" 2>/dev/null; }   # a worker (not a reviewer) on task $1
+comment_on() { grep "^issue comment $1 " "$GHLOG" | cut -f2- | sed 's/\\n/\n/g'; }   # what was posted on issue $1
+contains() { case $1 in *"$2"*) return 0 ;; esac; return 1; }
+
+scenario "The planner keeps those files in a task of their own"
+P=$TMP/shop/.claude/agents/planner.md
+check "a task of their own" has "$P" "**Files a headless worker can't write go in a task of their own.**"
+check "everything under .claude/" has "$P" 'headless worker anything under `.claude/`'
+check "and .mcp.json" has "$P" '`.mcp.json`, so the swarm can'"'"'t do a task that owns them'
+check "a task that owns nothing else" has "$P" "owns nothing else"
+check "the spec says it is done in the session" has "$P" "that it is done in the session"
+
+scenario "swarm.sh leaves such a task to the session"
+D=$(PTYPE=js newproj session <<< "$plan_session")
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "exits 0 ($out)" test $rc -eq 0
+check "a worker for board" grep -qE '^done +board ' <<< "$out"
+check "none for hooks" bash -c "! grep -qE '^[^ ]+ [^ ]+  hooks ' '$FAKE/log' && ! git -C '$D' show-ref -q refs/heads/swarm/hooks"
+check "it says why, and the command for the session" grep -qxF "session: hooks owns .claude/hooks/score.sh, which Claude Code won't let a headless worker write. Do it in the main session: ./swarm.sh --session docs/plans/feature.json hooks" <<< "$out"
+check "a task after it waits for it" grep -q 'waiting: art (after hooks)' <<< "$out"
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json hooks 2>&1)
+check "the same when it is named" grep -qF "session: hooks owns .claude/hooks/score.sh, which Claude Code won't let" <<< "$out"
+check "and still no worker" bash -c "! grep -qE '^[^ ]+ [^ ]+  hooks ' '$FAKE/log'"
+out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json hooks 2>&1); rc=$?
+check "--best-of refuses it ($rc)" bash -c "test $rc -ne 0 && grep -qF 'so no worker can race it' <<< \"\$1\"" _ "$out"
+jq '.tasks += [{"id":"scorer","owns":[".mcp.json",".claude/agents/scorer.md","js/score.js"],"prompt":"Add the scorer"}]' "$D/docs/plans/feature.json" > "$D/docs/plans/scorer.json"
+out=$(cd "$D" && ./swarm.sh docs/plans/scorer.json scorer 2>&1)
+check ".mcp.json too, each such file named" grep -qF "session: scorer owns .mcp.json, .claude/agents/scorer.md, which Claude Code won't let" <<< "$out"
+
+scenario "The session takes a task with one command"
+D=$(PTYPE=js newproj sessiontake <<< "$plan_session")
+(cd "$D" && ./swarm.sh docs/plans/feature.json board >/dev/null 2>&1)
+ghreset
+out=$(cd "$D" && ./swarm.sh --session docs/plans/feature.json hooks 2>&1); rc=$?
+check "exits 0 ($out)" test $rc -eq 0
+check "its worktree, on swarm/hooks" test "$(git -C "$D-swarm-hooks" branch --show-current 2>/dev/null)" = swarm/hooks
+check "from the task branch" test "$(git -C "$D" rev-parse swarm/hooks)" = "$(git -C "$D" rev-parse feature)"
+check "the task claimed there" grep -q 'Claimed: task hooks of docs/plans/feature.json' <<< "$(cd "$D-swarm-hooks" && .claude/own-task.sh 2>&1)"
+check "no worker starts" bash -c "! grep -qE '^[^ ]+ [^ ]+  hooks ' '$FAKE/log'"
+check "it says what comes next" grep -qxF "Next: do the task in $D-swarm-hooks, commit there, then ./review-swarm.sh docs/plans/feature.json hooks" <<< "$out"
+check "the issue hears it started in the session" contains "$(comment_on 7)" 'Started in the main session, on branch `swarm/hooks` (local worktree, not pushed)'
+check "and why" contains "$(comment_on 7)" "(it owns .claude/hooks/score.sh, which Claude Code won't let a headless worker write)"
+out=$(cd "$D" && ./swarm.sh --session docs/plans/feature.json art 2>&1); rc=$?
+check "a task still waiting is refused, naming what it waits for ($rc)" bash -c "test $rc -ne 0 && grep -qF 'art waits for: hooks.' <<< \"\$1\"" _ "$out"
+check "and gets no branch" bash -c "! git -C '$D' show-ref -q refs/heads/swarm/art"
+out=$(cd "$D" && ./swarm.sh --session docs/plans/feature.json hooks 2>&1); rc=$?
+check "a task is set up once" bash -c "test $rc -ne 0 && grep -qF 'hooks already has branch swarm/hooks' <<< \"\$1\"" _ "$out"
+
+scenario "review-swarm.sh gives a session task's rejection back to the session"
+mkdir -p "$D-swarm-hooks/.claude/hooks"; printf '#!/usr/bin/env bash\necho score\n' > "$D-swarm-hooks/.claude/hooks/score.sh"
+git -C "$D-swarm-hooks" add .claude/hooks/score.sh && git -C "$D-swarm-hooks" commit -qm "Score hook"
+echo reject-once > "$FAKE/review-hooks"
+ghreset
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json hooks 2>&1); rc=$?
+check "the reviewer rejects it" grep -qF 'rejected (1): hooks - out.txt:1 - say hello properly' <<< "$out"
+check "no headless worker is started to rework it" bash -c "! grep -q '^rework: hooks' <<< \"\$1\" && ! grep -qE '^[^ ]+ [^ ]+  hooks ' '$FAKE/log'" _ "$out"
+check "the reasons, and what to do" grep -qxF "back to the session: fix swarm/hooks in $D-swarm-hooks, commit, and run ./review-swarm.sh docs/plans/feature.json hooks again (reasons: tests/out/swarm/hooks.review)" <<< "$out"
+check "on its issue: the reasons" contains "$(comment_on 7)" 'Review round 1 of `swarm/hooks`: **rejected**.'
+check "and what to do" contains "$(comment_on 7)" "It goes back to the main session, which made the branch: fix it in its worktree, commit, and run review-swarm.sh again."
+check "the branch stays" git -C "$D" show-ref -q refs/heads/swarm/hooks
+check "and its worktree" test -d "$D-swarm-hooks"
+check "a branch left, so it exits non-zero ($rc)" test $rc -ne 0
+# a branch the session made by hand for an ordinary task, whose merge breaks the tests
+git -C "$D" worktree add -q -b swarm/notes "$D-swarm-notes" feature
+echo "FAIL: a note the tests refuse" > "$D-swarm-notes/notes.txt"
+git -C "$D-swarm-notes" add notes.txt && git -C "$D-swarm-notes" commit -qm "Notes"
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json notes 2>&1)
+check "the same for any branch no headless worker made" grep -qF "back to the session: fix swarm/notes in $D-swarm-notes, commit" <<< "$out"
+check "with no worker" bash -c "! grep -qE '^[^ ]+ [^ ]+  notes ' '$FAKE/log'"
+check "after its merge ran the full tests, which failed" grep -q 'full tests failed' "$D/tests/out/swarm/notes.review"
+printf 'echo louder\n' >> "$D-swarm-hooks/.claude/hooks/score.sh"; git -C "$D-swarm-hooks" commit -qam "Score hook, louder"
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json hooks 2>&1); rc=$?
+check "approved, it merges like any other task ($out)" bash -c "test $rc -eq 0 && grep -qx 'merged: hooks into feature' <<< \"\$1\"" _ "$out"
+check "its merge commit closes its issue" bash -c "git -C '$D' log -1 --format=%B --grep='^Swarm merge: hooks$' feature | grep -qx 'Closes #7'"
+check "its branch and worktree go" bash -c "! git -C '$D' show-ref -q refs/heads/swarm/hooks && test ! -d '$D-swarm-hooks'"
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json art 2>&1)
+check "and the task after it starts" grep -qE '^done +art ' <<< "$out"
+
+scenario "Workers report in 600 characters or fewer"
+plan_reports='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"issues":{"repo":"david/shop","tracking":20},"tasks":[
+ {"id":"short","owns":["short.txt"],"prompt":"Write short.txt","issue":21},
+ {"id":"long","owns":["long.txt"],"prompt":"Write long.txt","issue":22},
+ {"id":"line","owns":["line.txt"],"prompt":"Write line.txt","issue":23}]}'
+D=$(PTYPE=js newproj reports <<< "$plan_reports"); ghreset
+printf 'DONE\nCommit: abc1234\nTests: the quick run passed — 12 of 12' > "$FAKE/report-short"
+# 62 bytes of whole lines, then a line whose dash starts at byte 600: a cut by bytes splits it
+printf 'DONE\nCommit: abc1234\nTests: the quick run passed — 12 of 12\nNote: %s— the end of the note.\nLast line.' "$(printf '%531s' '' | tr ' ' x)" > "$FAKE/report-long"
+printf 'DONE %s' "$(printf 'wörd %.0s' $(seq 1 150))" > "$FAKE/report-line"
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+check "the brief asks for a last report of at most 600 characters" grep -qF 'Keep your last report (DONE or STOPPED, the commit, and the tests you ran with their result) to 600 characters at most' "$FAKE/log"
+check "a report that fits is posted whole" contains "$(comment_on 21)" $'> DONE\n> Commit: abc1234\n> Tests: the quick run passed — 12 of 12\n\n<sub>'
+check "and is not marked as cut" bash -c "! grep -q 'cut at 600' <<< \"\$1\"" _ "$(comment_on 21)"
+
+scenario "A longer report is cut after a whole line, and says so"
+L=$(comment_on 22)
+check "the whole lines that fit, then the note" contains "$L" $'> DONE\n> Commit: abc1234\n> Tests: the quick run passed — 12 of 12\n> (cut at 600 characters: all of it is in tests/out/swarm/long.json)'
+check "and nothing of the lines that do not fit" bash -c "! grep -qE 'Note: x|Last line' <<< \"\$1\"" _ "$L"
+check "never cut inside a character" bash -c "iconv -f UTF-8 -t UTF-8 <<< \"\$1\" >/dev/null" _ "$L"
+check "all of it is in tests/out/swarm/long.json" test "$(jq -r .result "$D/tests/out/swarm/long.json")" = "$(cat "$FAKE/report-long")"
+kept=$(comment_on 23 | sed -n 's/^> DONE /DONE /p')
+check "one long line is cut after a word, within 600 characters" bash -c "test \$(jq -Rr length <<< \"\$1\") -le 600 && [[ \$1 == *wörd ]]" _ "$kept"
+check "and says so too" contains "$(comment_on 23)" '> (cut at 600 characters: all of it is in tests/out/swarm/line.json)'
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

@@ -61,7 +61,12 @@ side as headless `claude -p` workers (the implementer's model, 3 at once, 15 tur
 rejected without asking a model, a reviewer on the reviewer's model gives a JSON verdict, approved branches are
 merged one at a time with the full tests run before the merge is committed, and rejections
 go back to the worker at most twice. `--best-of 2` races a stubborn task on the implementer's and the planner's models.
-Nothing resets, force-deletes or pushes.
+Nothing resets, force-deletes or pushes. Claude Code won't let a headless worker write anything
+under `.claude/`, or `.mcp.json`, so the planner gives those files a task of their own and
+`swarm.sh` leaves it to the main session: `./swarm.sh --session <plan> <task-id>` sets up its
+worktree, branch and claim, and `review-swarm.sh` reviews and merges it with the rest, sending
+a rejection back to the session rather than to a worker. Workers keep their last report to 600
+characters; a longer one is cut after a whole line on its issue, with a note saying where the rest is.
 
 Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Write before it happens: an implementer or designer claims its task (`.claude/own-task.sh <plan> <task-id>`, or `--files a,b`) and may then edit only that task's files, never the contract; the planner keeps to `docs/plans/`, the story-writer to `tests/stories/`, the doc-writer to `docs/`; swarm workers are claimed by `swarm.sh`; the main session is free unless it claims a task.
 
