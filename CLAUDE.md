@@ -17,6 +17,9 @@ into a new project, so these rules and `.claude/` here never reach one.
   Code session on Haiku, 10 to 15 cents, for what only the real thing shows: run it when a
   change touches hooks, settings or agents). Every story's scenarios get
   checks in `test-kit.sh`, under the scenario's own name.
+- **GitHub runs `./test-kit.sh` on every push and pull request** (`.github/workflows/test-kit.yml`,
+  read-only, no secrets, never `--full` or `--live`). After the owner pushes, look at the run
+  (`gh run list`, and `gh run view <id> --log-failed` when it failed) and tell them how it went.
 - **Design doc**: keep `docs/design.md` true to the kit, then `docs/make-kit-doc.sh` for
   `docs/Claude-Starter-Kit-design.odt`; keep `README.md` in step.
 - **Merge to `main` locally**, re-run `./test-kit.sh` there; never push without the owner's OK.

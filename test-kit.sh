@@ -2123,5 +2123,85 @@ check "with the reason" has "$W" "The canvas does not wait for a face it has not
 check "the design document says what came from Lightlag" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Five things from Lightlag'
 check "and the README" has "$KIT/README.md" "## Five things from Lightlag"
 
+# ---------- The kit on GitHub ----------
+scenario "A new project's instructions say where the kit lives"
+P=$KIT/PROJECT-INSTRUCTIONS.md
+check "clone the kit from GitHub" has "$P" "clone the kit from https://github.com/ohagandavid/claude-kit"
+check "and names no folder of the owner's machine" bash -c '! grep -qE "/mnt/|/home/" "$1"' _ "$P"
+check "the init command" has "$P" './init.sh --type <type> <folder> "<Project Name>"'
+check "how to list the types" has "$P" "./init.sh --list-types shows the types"
+check "no more \"the project files' claude-starter folder\"" bash -c "! grep -qF \"the project files' claude-starter folder\" '$P'"
+
+scenario "The README starts from the clone"
+first=$(awk '/^## Use it$/ { on = 1; next } on && /^## / { exit } on && /^    [^ ]/ { sub(/^ +/, ""); sub(/ +#.*$/, ""); print; exit }' "$KIT/README.md")
+check "its first command is the clone ($first)" test "$first" = "git clone https://github.com/ohagandavid/claude-kit"
+check "and nothing after it names the owner's machine" grep -qxF '    git clone https://github.com/ohagandavid/claude-kit' "$KIT/README.md"
+
+# step <workflow> <name>: that step's lines, from its "- name:" to the next step
+step() {
+  awk -v want="$2" '
+    { line = $0; sub(/^ +/, "", line); match($0, /^ */) }
+    on && line != "" && RLENGTH <= start { exit }
+    on { print; next }
+    line == "- name: " want { on = 1; start = RLENGTH; print }
+  ' "$1"
+}
+# step_run <workflow> <name>: the shell lines of that step's "run: |" block, unindented
+step_run() {
+  step "$1" "$2" | awk '
+    { line = $0; sub(/^ +/, "", line); match($0, /^ */) }
+    on && line != "" && RLENGTH <= key { exit }
+    on { if (ind == "" && line != "") ind = RLENGTH; print (line == "" ? "" : substr($0, ind + 1)); next }
+    line == "run: |" { on = 1; key = RLENGTH }
+  '
+}
+scenario "GitHub runs the kit's tests on every push and pull request"
+W=$KIT/.github/workflows/test-kit.yml
+WF=$(grep -vE '^[[:space:]]*#' "$W" 2>/dev/null)   # the workflow without its comments
+check "the workflow is there" test -f "$W"
+check "for every push and every pull request" grep -qx 'on: \[push, pull_request\]' <<< "$WF"
+check "on Ubuntu" grep -qE '^    runs-on: ubuntu-[0-9.]+$' <<< "$WF"
+check "with Java 21" bash -c "grep -qE '^      - uses: actions/setup-java@v[0-9]+$' <<< \"\$1\" && grep -qx \"          java-version: '21'\" <<< \"\$1\"" _ "$WF"
+check "it runs ./test-kit.sh as it is, the Gradle runs included" grep -qx './test-kit.sh 2>&1 | tee test-kit.log' <<< "$(step_run "$W" "Run the kit's tests")"
+step_run "$W" "Chromium's system libraries" | head -n 1 > "$TMP/gh-pw.sh"; echo 'echo "$pw"' >> "$TMP/gh-pw.sh"
+pw=$(cd "$KIT" && bash "$TMP/gh-pw.sh" 2>/dev/null)
+check "Chromium's libraries, for the Java type's Playwright ($pw)" bash -c "test -n '$pw' && grep -qF 'val playwrightVersion = \"$pw\"' '$KIT/template/java/build.gradle.kts'"
+check "it may only read the repository" bash -c "grep -qx 'permissions:' <<< \"\$1\" && grep -qx '  contents: read' <<< \"\$1\" && ! grep -qE ':[[:space:]]*write' <<< \"\$1\"" _ "$WF"
+check "and keeps no credentials after the checkout" grep -qx '          persist-credentials: false' <<< "$WF"
+check "it uses no secrets" bash -c "! grep -qiE 'secrets|token' <<< \"\$1\"" _ "$WF"
+check "never the full Docker runs, never the live check" bash -c "! grep -qE -- '--full|--live' <<< \"\$1\"" _ "$WF"
+check "never the real Claude: nothing installs it, no key" bash -c "! grep -qiE 'claude|anthropic' <<< \"\$1\"" _ "$WF"
+
+scenario "A failing test shows on GitHub"
+# The two steps' own lines, run as GitHub runs a step that names no shell (bash -e), beside a
+# stand-in test-kit.sh
+GH=$TMP/gh-run; mkdir -p "$GH"
+step_run "$W" "Run the kit's tests" > "$GH/tests.sh"
+step_run "$W" "Put the result in the run's summary" > "$GH/summary.sh"
+check "the summary is written even when the tests fail" grep -qx '        if: always()' <<< "$(step "$W" "Put the result in the run's summary")"
+gh_run() { # gh_run <stand-in's lines...>: both steps; prints the test step's exit code
+  printf '%s\n' '#!/usr/bin/env bash' "$@" > "$GH/test-kit.sh"; chmod +x "$GH/test-kit.sh"; rm -f "$GH/summary.md" "$GH/test-kit.log"
+  (cd "$GH" && bash -e tests.sh >/dev/null 2>&1); echo $?
+  (cd "$GH" && GITHUB_STEP_SUMMARY=$GH/summary.md bash -e summary.sh >/dev/null 2>&1)
+}
+rc=$(gh_run 'echo "FAIL [One scenario] its first check"' 'echo "skip: a thing not on this machine"' 'echo "FAIL [Another scenario] a check (and why)"' 'echo "Kit tests: 5 passed, 2 failed."' 'exit 1')
+check "the check fails ($rc)" test "$rc" -ne 0
+check "the summary gives the totals" grep -qx 'Kit tests: 5 passed, 2 failed.' "$GH/summary.md"
+check "and each FAIL line" bash -c "grep -qxF 'FAIL [One scenario] its first check' '$GH/summary.md' && grep -qxF 'FAIL [Another scenario] a check (and why)' '$GH/summary.md'"
+check "as they are, in a code block" awk '/^````$/ { n++ } /^FAIL \[/ && n != 1 { bad = 1 } END { exit bad || n != 2 }' "$GH/summary.md"
+check "and nothing else of the log" bash -c "! grep -q 'skip:' '$GH/summary.md'"
+rc=$(gh_run 'echo "Kit tests: 7 passed, 0 failed."')
+check "a run that passes passes the check ($rc)" test "$rc" -eq 0
+check "with its totals and no FAIL line" bash -c "grep -qx 'Kit tests: 7 passed, 0 failed.' '$GH/summary.md' && ! grep -q 'FAIL' '$GH/summary.md'"
+rc=$(gh_run 'echo "FAIL [One scenario] its first check"' 'exit 143')
+check "a run cut short fails the check ($rc)" test "$rc" -ne 0
+check "and its summary says it stopped before its totals" bash -c "grep -qF 'stopped before its totals' '$GH/summary.md' && grep -qxF 'FAIL [One scenario] its first check' '$GH/summary.md'"
+
+scenario "The heavy runs stay on a machine with Docker and Claude Code"
+check "the README says GitHub runs ./test-kit.sh on every push" has "$KIT/README.md" 'GitHub runs `./test-kit.sh` on every push'
+check "--full and --live only on a machine with Docker and Claude Code" has "$KIT/README.md" '`--full` and `--live` run only on a machine with Docker and Claude Code.'
+check "the kit's CLAUDE.md: look at GitHub's run after a push" has "$KIT/CLAUDE.md" 'gh run list'
+check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'On every push and every pull request, GitHub runs'
+
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
