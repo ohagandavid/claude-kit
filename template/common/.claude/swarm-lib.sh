@@ -123,6 +123,29 @@ owns_path() {
   return 1
 }
 
+# Files Claude Code refuses to let a headless worker write, as sensitive (checked on Claude
+# Code 2.1.352). A task that owns any of them is done in the main session (swarm.sh
+# --session), never by a headless worker, which could only fail at them. A path ending in /
+# stands for everything under it.
+SESSION_ONLY=(.claude/ .mcp.json)
+# session_only <task-id>: the task's owned paths that only the session can write, one a line.
+session_only() {
+  local o s
+  while IFS= read -r o; do
+    [ -n "$o" ] || continue
+    for s in "${SESSION_ONLY[@]}"; do
+      if [ "$o" = "$s" ] || [ "$o" = "${s%/}" ] || { [ "${s%/}" != "$s" ] && [ "${o#"$s"}" != "$o" ]; }; then
+        echo "$o"; break
+      fi
+    done
+  done < <(plan_task "$1" '.owns // [] | .[]')
+}
+# The same as one line: "a, b".
+session_only_list() { session_only "$1" | paste -sd, - | sed 's/,/, /g'; }
+
+# A worker's last report goes on its issue as it is, so its brief caps it.
+REPORT_CHARS=600
+
 # The worker's whole brief: the task, its files, the spec with the contract, and the rules
 # (the implementer agent's own instructions, so the two never drift apart).
 task_prompt() {
@@ -135,6 +158,25 @@ task_prompt() {
   [ -n "$SPEC" ] && printf 'Spec: %s\n' "$SPEC"
   printf '\nTest while working with: %s (narrow it to your story where it allows), and %s before you finish.\n' "$QUICK_TEST_CMD" "$QUICK_TEST_CMD"
   printf 'Commit your work before you finish (git add <your files> && git commit -m "...").\n'
+  printf 'Keep your last report (DONE or STOPPED, the commit, and the tests you ran with their result) to %s characters at most: it is shown as it is, on the task'"'"'s issue when the plan is published. Anything longer goes in the commit message.\n' "$REPORT_CHARS"
+}
+
+# worker_report <result.json> <name>: the worker's last report, for its issue. Whole when it
+# fits in REPORT_CHARS characters; otherwise the whole lines that fit (or, when the first line
+# alone is too long, that line cut after a word), then a line saying where all of it is. jq
+# counts characters, not bytes, so a cut never splits one.
+worker_report() {
+  jq -r --argjson max "$REPORT_CHARS" \
+    --arg rest "(cut at $REPORT_CHARS characters: all of it is in tests/out/swarm/$2.json)" '
+    (.result // "") as $r
+    | if ($r | length) <= $max then $r
+      else (reduce ($r | split("\n"))[] as $l ({kept: [], full: false};
+              if .full then .
+              elif ((.kept + [$l]) | join("\n") | length) <= $max then .kept += [$l]
+              else .full = true end)
+            | .kept | join("\n")) as $k
+        | (if $k == "" then ($r[0:$max] | sub(" +[^ ]*$"; "")) else $k end) + "\n" + $rest
+      end' "$1" 2>/dev/null
 }
 
 # Runs one headless worker in the current directory and prints Claude Code's JSON result.

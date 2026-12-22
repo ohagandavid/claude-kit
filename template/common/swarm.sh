@@ -3,7 +3,11 @@
 # its own git worktree on branch swarm/<task-id> from the current (task) branch.
 #   ./swarm.sh docs/plans/<task>.json [task-id ...]        ready tasks (or just these)
 #   ./swarm.sh --best-of 2 docs/plans/<task>.json <task-id> race one task on several models
+#   ./swarm.sh --session docs/plans/<task>.json <task-id>   set a task up for the main session
 # A task is ready when every task in its "after" list has merged (review-swarm.sh merges).
+# A task that owns files Claude Code won't let a headless worker write (anything under
+# .claude/, and .mcp.json) gets no worker: the main session does it, after --session makes
+# its worktree, branch and claim.
 # Then run ./review-swarm.sh with the same plan; run swarm.sh again for the tasks that waited.
 # Settings: .claude/orchestra.env (TEST_CMD, QUICK_TEST_CMD, WORKER_BASH), and the
 # environment: WORKER_MODEL (the implementer agent's model), MAX_PARALLEL (3), MAX_TURNS (15),
@@ -14,15 +18,17 @@ cd "$HERE"
 # shellcheck source=/dev/null
 . "$HERE/.claude/swarm-lib.sh"
 
-BEST_OF=0
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
+BEST_OF=0 SESSION=
 while [ $# -gt 0 ]; do
   case $1 in
     --best-of) BEST_OF=$2; shift 2 ;;
-    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --session) SESSION=1; shift ;;
+    -h|--help) usage; exit 0 ;;
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { usage; exit 2; }
 PLAN=$1; shift
 swarm_load_plan "$PLAN"
 BASE=$(git branch --show-current)
@@ -30,8 +36,40 @@ BASE=$(git branch --show-current)
 case $BASE in swarm/*) die "Run this from the task branch, not a swarm branch ($BASE)." ;; esac
 [ -z "$(git status --porcelain --untracked-files=no)" ] || die "Commit the plan and other changes on $BASE first: workers start from its last commit."
 
+# What the main session is told when a task's files keep a headless worker off it.
+session_line() {
+  echo "session: $1 owns $(session_only_list "$1"), which Claude Code won't let a headless worker write. Do it in the main session: ./swarm.sh --session $PLAN $1"
+}
+
+# The main session takes a task itself: the same worktree, branch and claim a worker would
+# get, and no worker. review-swarm.sh then reviews and merges it like the rest.
+if [ -n "$SESSION" ]; then
+  [ $# -eq 1 ] || die "--session sets up one task: give its id."
+  id=$1
+  plan_has "$id" || die "No task \"$id\" in $PLAN."
+  task_merged "$id" && die "$id has merged into $BASE already."
+  if git show-ref --verify --quiet "refs/heads/swarm/$id"; then
+    die "$id already has branch swarm/$id, in $(worktree_for "$id"); review it with ./review-swarm.sh $PLAN $id"
+  fi
+  blocked=
+  for dep in $(plan_task "$id" '.after // [] | .[]'); do task_merged "$dep" || blocked+=" $dep"; done
+  [ -z "$blocked" ] || die "$id waits for:$blocked. Merge that first (./review-swarm.sh $PLAN), then set $id up."
+  wt=$(worktree_for "$id")
+  git worktree add -q -b "swarm/$id" "$wt" "$BASE"
+  claim_task "$wt" "$id"
+  # A worker's result left from an earlier branch of this task would make review-swarm.sh
+  # take this branch for a headless worker's, and send its rejections to one.
+  rm -f "$OUT/$id.json"
+  why=; [ -z "$(session_only "$id")" ] || why=" (it owns $(session_only_list "$id"), which Claude Code won't let a headless worker write)"
+  post_issue "$id" "Started in the main session, on branch \`swarm/$id\` (local worktree, not pushed)$why."
+  echo "session: $id is set up in $wt, on branch swarm/$id, claimed there (it may change only: $(plan_task "$id" '.owns // [] | join(", ")'))."
+  echo "Next: do the task in $wt, commit there, then ./review-swarm.sh $PLAN $id"
+  exit 0
+fi
+
 if [ "$BEST_OF" -gt 0 ]; then
   [ $# -eq 1 ] || die "--best-of races one task: give its id."
+  [ -z "$(session_only "$1")" ] || die "$1 owns $(session_only_list "$1"), which Claude Code won't let a headless worker write, so no worker can race it. Do it in the main session: ./swarm.sh --session $PLAN $1"
   read -r -a models <<< "$BEST_OF_MODELS"
   [ "${#models[@]}" -ge "$BEST_OF" ] || die "BEST_OF_MODELS has fewer than $BEST_OF models."
   jobs_=()
@@ -49,6 +87,7 @@ else
     blocked=
     for dep in $(plan_task "$id" '.after // [] | .[]'); do task_merged "$dep" || blocked+=" $dep"; done
     if [ -n "$blocked" ]; then waiting+=("$id (after$blocked)"); continue; fi
+    if [ -n "$(session_only "$id")" ]; then session_line "$id"; continue; fi
     jobs_+=("$id|$WORKER_MODEL|$id")
   done
   for w in ${waiting[@]+"${waiting[@]}"}; do echo "waiting: $w"; done
@@ -84,7 +123,7 @@ for i in "${!names[@]}"; do
   cost=$(jq -r '.total_cost_usd // 0' "$OUT/$name.json" 2>/dev/null || echo 0)
   total=$(awk -v a="$total" -v b="$cost" 'BEGIN { printf "%.4f", a + b }')
   printf '%-8s %s  ($%.4f)\n' "$status" "$name" "$cost"
-  words=$(jq -r '.result // empty' "$OUT/$name.json" 2>/dev/null | head -c 600)
+  words=$(worker_report "$OUT/$name.json" "$name" || true)
   post_issue "${taskof[$i]}" "$(printf 'Worker on `swarm/%s`: **%s** ($%.4f).\n\n%s' "$name" "$status" "$cost" "${words:+> ${words//$'\n'/$'\n'> }}")"
 done
 echo "total cost: \$$total. Next: ./review-swarm.sh $PLAN"

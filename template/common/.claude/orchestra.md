@@ -59,7 +59,15 @@ however small: it conducts these steps and says where to stop for the owner.
      reviewer's model read each diff, merges the approved ones one at a time with the full
      tests, and sends rejections back. Repeat both while tasks wait on others. Read only
      their summary lines. A swarm worker writes its unit tests with its code (step 4 is for
-     work in the session).
+     work in the session), and keeps its last report to 600 characters.
+   - **A task the swarm can't do**: Claude Code won't let a headless worker write anything
+     under `.claude/`, or `.mcp.json`, so `swarm.sh` starts no worker for a task that owns
+     them and says so. Do it in the session: `./swarm.sh --session docs/plans/<task>.json
+     <task-id>` makes its worktree, branch and claim (and comments on its issue); you do the
+     task there yourself and commit (the worktree sits beside this folder, so Claude Code asks
+     before editing there unless you add it with `/add-dir`), and `review-swarm.sh` reviews
+     and merges it with the rest. A rejection of a branch the session made comes back to you,
+     not to a worker.
 6. **Full run**: `test-runner` with the full run, which includes the coverage (it fails below
    100%); a failure goes back to the task's `implementer`.
 7. **Changed screens**: when the run reports changed or new screens, hand their names and a
@@ -149,9 +157,10 @@ it), and updates rather than duplicates when run again.
 
 - **Ask the owner before running it**, every time: it posts to GitHub, like a push. The
   settings make Claude Code ask too.
-- For a published plan, `swarm.sh` comments when each worker starts and finishes, and
-  `review-swarm.sh` comments on each rejection, merge and branch left for the owner. Merge
-  commits say `Closes #<issue>`, so issues close when the owner pushes main.
+- For a published plan, `swarm.sh` comments when each worker starts and finishes (with its
+  last report, cut after a whole line if it runs past 600 characters) and when the session
+  takes a task, and `review-swarm.sh` comments on each rejection, merge and branch left for
+  the owner. Merge commits say `Closes #<issue>`, so issues close when the owner pushes main.
 - Nothing pushes a branch or opens a pull request. A comment that fails is one line and the
   work carries on. Without a remote or gh, everything works locally as before.
 
