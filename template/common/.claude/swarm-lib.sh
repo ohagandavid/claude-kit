@@ -39,6 +39,65 @@ swarm_load_plan() {
   jq -e '.tasks | type == "array" and length > 0' "$PLAN" >/dev/null 2>&1 || die "$PLAN has no tasks."
   jq -e '[.tasks[].id] | length == (unique | length)' "$PLAN" >/dev/null || die "$PLAN has two tasks with one id."
   SPEC=$(jq -r '.spec // empty' "$PLAN")
+  plan_paths
+}
+
+# A plan is committed, and plan-issues.sh publishes it, so it never says where things sit on
+# this machine. Refused here, before a worker starts or anything is posted: a file named by an
+# absolute path (/..., ~... or a drive letter), and any word, in the plan or in its spec, of
+# the folder this project sits in or of the user's home folder.
+PLAN_PATHS_HOW="A plan is committed and can be published as issues, so it never says where things sit on this machine. Write a path from the project's top folder (docs/plans/<task>.md), or as ../<folder>/ for a folder beside the project."
+# jq: does this string name the folder $d, or something in it? (/srv/shop is not /srv/shopping,
+# and ../shop/x is a relative path even when the folder is /shop.)
+PLAN_PATHS_JQ='def names($d): split($d) as $p
+  | any(range(1; $p | length); ($p[. - 1] | test("[A-Za-z0-9._~-]$") | not) and ($p[.] | test("^[A-Za-z0-9._-]") | not));'
+
+# The folders a plan must not name, one a line with what each is: the folder the project
+# sits in (its worktrees sit there too) and the user's home, each also by its other name
+# when a link leads to it.
+machine_folders() {
+  local main came inside
+  main=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd -P) || main=$HERE
+  printf '%s\t%s\n' "$(dirname "$main")" "the folder this project sits in" \
+    "$(dirname "$HERE")" "the folder this worktree sits in"
+  # The scripts cd to HERE, git's name for the top folder, before they read this file; cd
+  # left the name the session came in by in OLDPWD.
+  came=${OLDPWD:-}
+  if [ -n "$came" ] && [ "$(git -C "$came" rev-parse --show-toplevel 2>/dev/null)" = "$HERE" ]; then
+    inside=$(git -C "$came" rev-parse --show-prefix); inside=${inside%/}
+    came=${came%"${inside:+/$inside}"}
+    printf '%s\t%s\n' "$(dirname "$came")" "the folder this project sits in"
+  fi
+  [ -z "${HOME:-}" ] || printf '%s\t%s\n' "$HOME" "your home folder" \
+    "$(cd "$HOME" 2>/dev/null && pwd -P)" "your home folder"
+}
+
+plan_paths() {
+  local bad dir what where
+  bad=$(jq -r '
+    def machine: type == "string" and test("^(/|~|[A-Za-z]:)");
+    def list: if type == "array" then .[] else . end;
+    [ (.spec | select(machine) | "\"\(.)\" (the spec)"),
+      (.contract // [] | list | select(machine) | "\"\(.)\" (the contract)"),
+      (.tasks[] | .id as $id | ("owns", "reads") as $k | .[$k] // [] | list | select(machine)
+        | "\"\(.)\" (task \"\($id)\", \($k))")
+    ] | join(", ")' "$PLAN")
+  [ -z "$bad" ] || die "$PLAN names a file by an absolute path: $bad.
+$PLAN_PATHS_HOW"
+  while IFS=$'\t' read -r dir what; do
+    dir=${dir%/}
+    [ -n "$dir" ] || continue   # the root: every absolute path is in it, and so is every URL's //
+    where=$(jq -r --arg d "$dir" "$PLAN_PATHS_JQ"'
+      first(paths(type == "string") as $p | select(getpath($p) | names($d))
+        | if $p[0] == "tasks" and ($p | length) > 2 then "the \($p[2]) of task \"\(getpath($p[:2]).id)\""
+          else ($p | map(tostring) | join(".")) end)' "$PLAN")
+    [ -z "$where" ] || die "$PLAN names a folder of this machine: $dir ($what), in $where.
+$PLAN_PATHS_HOW"
+    [ -f "$SPEC" ] || continue
+    where=$(jq -nRr --arg d "$dir" "$PLAN_PATHS_JQ"' first(inputs | select(names($d)) | input_line_number)' "$SPEC")
+    [ -z "$where" ] || die "$SPEC, the spec of $PLAN, names a folder of this machine: $dir ($what), in line $where.
+$PLAN_PATHS_HOW"
+  done < <(machine_folders)
 }
 plan_ids() { jq -r '.tasks[].id' "$PLAN"; }
 plan_has() { jq -e --arg id "$1" 'any(.tasks[]; .id == $id)' "$PLAN" >/dev/null; }

@@ -47,6 +47,12 @@ Rules for the graph:
 - `after` lists the tasks whose merged work a task needs. Leave it empty when a task only
   needs the contract: that is what lets tasks run at once.
 - Keep `reads` to the two to five files a task truly needs. Workers see nothing else.
+- **Name every file from the project's top folder** (`js/score.js`, `docs/plans/<task>.md`),
+  and a folder beside the project as `../<folder>/` (`../reference/CLAUDE.md`): every
+  worktree sits beside the main checkout, so that path works in each. Never an absolute path
+  (`/...`, `~/...`, a drive letter) in `owns`, `reads`, `contract`, the prompts or the spec:
+  a plan is committed and may be published as issues, so it must not say where things sit on
+  this machine. The swarm scripts and `./plan-issues.sh` refuse a plan that does.
 - Prefer three to six tasks. A request small enough for one task gets one task.
 - Story steps and screens belong to the task that makes them pass.
 - **Unit tests belong to the task that owns the code.** Every task that owns code also owns

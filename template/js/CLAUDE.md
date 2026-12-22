@@ -138,6 +138,15 @@ the orchestra's table (section 7), which `.claude/check-agents.sh` holds to the 
   (`git worktree remove`) and delete the branch.
 - If a hook insists on a particular commit identity (cloud sessions sign commits as
   Claude), set it repo-locally with `git config user.name/user.email`, never globally.
+- **Relative paths only.** What is committed may be pushed, and a plan may be published as
+  GitHub issues. Never write where something sits on this machine: not the folder this
+  project sits in, not a home folder. Name a file from the project's top folder
+  (`docs/plans/<task>.md`), a folder beside the project as `../<folder>/` (every worktree
+  sits beside the main checkout, so it works in each), and a home folder as `~`. This holds
+  for plans (`owns`, `reads`, prompts, the spec), docs, comments and commit messages; a path
+  that is the same on every machine (`/usr/bin/chromium`, one inside the Docker image) is
+  not meant. The swarm scripts and `./plan-issues.sh` refuse a plan that breaks it, and say
+  which path.
 
 ## 4. The design document
 
