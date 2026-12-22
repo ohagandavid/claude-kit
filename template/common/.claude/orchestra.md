@@ -33,6 +33,14 @@ writes the tests and the code; Haiku does the high-volume, low-judgement work.
 - **To move a job** to another model or effort, change the agent's file and this table
   together: `.claude/check-agents.sh` holds the two to each other (full model ids only, such
   as `claude-sonnet-5-5`), and every test run calls it before the tests start.
+- **When a usage limit stops a subagent** (it ends with "You've hit your Fable limit · resets
+  3am", or the like), start it again with the Agent tool's `model` one step down: fable →
+  opus → sonnet → haiku, or the order `FALLBACK_MODELS` gives in `.claude/orchestra.env`.
+  Tell the owner which model did the job and when the limit resets. If that model is at its
+  limit too, go one further down; when haiku's is used up as well, stop and tell the owner
+  when to try again. Claude Code's own fallback (`fallbackModel` in `.claude/settings.json`:
+  opus, then sonnet) takes over by itself when a model is busy or unavailable, but not when a
+  limit is used up. `swarm.sh` and `review-swarm.sh` step down the same way for their runs.
 
 ## A request, step by step
 
@@ -170,6 +178,7 @@ it), and updates rather than duplicates when run again.
 and what a headless worker may run (`WORKER_BASH`). The environment overrides these and
 the defaults, which follow the table above: `WORKER_MODEL` (the implementer's model),
 `REVIEW_MODEL` (the reviewer's), `BEST_OF_MODELS` (the implementer's and the planner's),
+`FALLBACK_MODELS="fable opus sonnet haiku"` (one step down when a usage limit stops a run),
 `MAX_PARALLEL=3`, `MAX_TURNS=15`, `MAX_REVIEWS=2`. Each worker's result
 and cost are in `tests/out/swarm/<task-id>.json`, review reasons in `<task-id>.review`.
 Worktrees go beside this one (`../<folder>-swarm-<task-id>`), on branches `swarm/<task-id>`.

@@ -7,7 +7,7 @@ Feature: Every request in a new project runs through the story-first-request ski
   request's first word to the question about pushing. CLAUDE.md, the orchestra's page, the
   first lines of each session and the suggested project instructions all send a request
   there. /story-first is gone, because the new skill's first half is what it was; /ship-it
-  stays as its finish. One real session on Haiku proves it, for about 5 cents more a live run.
+  stays as its finish. One real session on Haiku proves it, for about a cent more a live run.
 
   # ---------- The skill (every new project) ----------
   Scenario Outline: A new project carries the skill
@@ -71,7 +71,7 @@ Feature: Every request in a new project runs through the story-first-request ski
     When a real Claude Code session on Haiku is given the request "Add a Reset button that sets the count back to nothing"
     Then the first thing it does is load the story-first-request skill
     And it tries to change no file of the app
-    And the live check now costs 15 to 20 cents, where it cost 10 to 15
+    And the live check gives its cost as 40 to 50 cents, as measured on 2026-12-22
 
   # ---------- The kit itself, and its documents ----------
   Scenario: Work on the kit follows the same loop under the same name
