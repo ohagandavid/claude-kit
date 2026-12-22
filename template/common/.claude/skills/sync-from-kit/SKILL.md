@@ -43,9 +43,11 @@ owner's OK at each step. The kit's checkout is at `$ARGUMENTS` (ask for it if th
    never replaced. Wait for the owner's OK: this is a request like any other, on a branch of
    its own (the request workflow in CLAUDE.md), though its "story" is this list.
 5. **After the OK**: copy the lacking files (keep their executable bits), merge the
-   differing ones, remove the dropped ones the owner agreed to, and check that a hook the settings name exists and is executable. Hooks
-   need `jq`. Run the full tests (`./docker-test.sh`); a failure caused by a new guard is a
-   finding for the owner, not something to switch off.
+   differing ones, remove the dropped ones the owner agreed to, and check that a hook the
+   settings name exists and is executable. Hooks need `jq`. Run the full tests
+   (`./docker-test.sh`); a failure caused by a new guard is a finding for the owner, not
+   something to switch off.
 6. **Record it**: write the kit's current commit into `.claude/kit.json`
    (`git -C <kit> rev-parse --short HEAD`), commit, and report what was taken, what was
-   merged by hand, what was removed, what was left and why. Delete the scratch folder. Never push.
+   merged by hand, what was removed, what was left and why. Delete the scratch folder.
+   Never push.
