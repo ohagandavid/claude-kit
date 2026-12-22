@@ -806,6 +806,7 @@ check "no branch either" bash -c "! git -C '$PA' show-ref | grep -q refs/heads/s
 check "review-swarm.sh stops on it too" stopped "$PA" review-swarm.sh
 check "with the same words ($out)" grep -qxF 'docs/plans/feature.json names a file by an absolute path: "/srv/reference/CLAUDE.md" (task "board", reads).' <<< "$out"
 check "the swarm stops on a prompt that names the folder, too" stopped "$PP" swarm.sh
+check "and says which folder ($out)" grep -qF "names a folder of this machine: $TMP (the folder this project sits in), in the prompt of task \"board\"." <<< "$out"
 
 scenario "Relative paths pass, also to a folder beside the project"
 PR=$(newproj paths-rel <<< "$(plan_with '.tasks[0].reads = ["index.html", "../reference/CLAUDE.md"] | .tasks[0].prompt = "Write board.txt as https://example.com/board shows, like ../reference/board.txt"')"); ghreset
@@ -832,6 +833,8 @@ for t in js java; do
   check "$t CLAUDE.md: a folder beside the project as ../<folder>/" has "$C" 'a folder beside the project as `../<folder>/`'
   check "$t CLAUDE.md: plans, docs, comments and commit messages" grep -qF 'docs, comments and commit messages' "$C"
 done
+check "the kit's README says what a plan may not name" grep -qF 'stop on a plan that names a file by an absolute path' "$KIT/README.md"
+check "the design document says so" bash -c "unzip -p '$KIT/docs/Claude-Starter-Kit-design.odt' content.xml | grep -qF 'A plan says nothing of the machine it was written on.'"
 
 # ---------- Guards at the commit, the stop and the start (tests/stories/session-guards.feature) ----------
 # run_hook <hook> <dir> <json>: runs a project hook as Claude Code would, from <dir>
@@ -1916,8 +1919,11 @@ else
   (cd "$UV" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test --tests '*AppTest' --console=plain > "$TMP/unit-java-narrow.log" 2>&1); rc=$?
   check "one class passes, gap or no gap" test $rc -eq 0
   check "the 100% is not checked" grep -qx '> Task :coverage SKIPPED' "$TMP/unit-java-narrow.log"
-  (cd "$UV" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test -Dcucumber.filter.name=plural --console=plain > "$TMP/unit-java-filter.log" 2>&1); rc=$?
+  # the narrowed run tests/README.md gives as its example; java-name-filter's scenarios, below, read what it ran
+  NARROW=$(sed -nE 's/^    (\.\/gradlew test -Dcucumber\.filter\.name=[^ ]+) .*/\1/p' "$UV/tests/README.md")
+  (cd "$UV" && eval "env -u TEST_CMD -u QUICK_TEST_CMD $NARROW --console=plain" > "$TMP/unit-java-filter.log" 2>&1); rc=$?
   check "nor with Cucumber's filter" bash -c "test $rc -eq 0 && grep -qx '> Task :coverage SKIPPED' '$TMP/unit-java-filter.log'"
+  cat "$UV"/build/test-results/test/TEST-feature*.xml > "$TMP/unit-java-filter.xml" 2>/dev/null
   git -C "$UV" checkout -q -- . 2>/dev/null || true
 fi
 
@@ -2018,6 +2024,40 @@ if [ -n "$FULL" ]; then
   check "a narrowed run reports, gap or no gap ($(tail -n 3 <<< "$out" | head -n 1))" bash -c "test $rc -eq 0 && grep -q '^Coverage of this narrowed run: ' <<< \"\$1\"" _ "$out"
   git -C "$PJ" checkout -q -- .
 fi
+
+# ---------- The Java type's example for one scenario (tests/stories/java-name-filter.feature) ----------
+JR=$KIT/template/java/tests/README.md JC=$KIT/template/java/CLAUDE.md
+# example <file>: the regex of the file's first narrowed run by scenario
+example() { sed -nE 's/.*\.\/gradlew test -Dcucumber\.filter\.name="([^"]+)".*/\1/p' "$1" | head -n1; }
+# whole <regex>: the placeholder story's scenarios whose whole name the regex matches, which is
+# what Cucumber's filter asks on JUnit 5
+whole() { sed -nE 's/^  Scenario: //p' "$KIT/template/java/tests/stories/counter.feature" | grep -xE -- "$1"; }
+
+scenario "The example runs the scenario it names"
+check "the README's example matches the whole name of the scenario it names" test "$(whole "$(example "$JR")")" = "Several clicks are counted in the plural"
+check "CLAUDE.md's example matches the whole name of \"The app greets the user by name\"" test "$(whole "$(example "$JC")")" = "The app greets the user by name"
+check "the bare words they gave before match no scenario's whole name" test -z "$(whole plural)$(whole greets)"
+if [ ! -s "$TMP/unit-java-filter.xml" ]; then
+  echo "skip: no real Gradle run (--no-gradle, or no Java 21)"
+else
+  # the run is the one "A narrowed Java run does not fail on the share" made, from the README's own line
+  check "the run was the README's example ($NARROW)" test "$NARROW" = './gradlew test -Dcucumber.filter.name=".*plural.*"'
+  check "the scenario it names ran and passed" grep -qE '<testcase name="Counting - Several clicks are counted in the plural" [^>]*/>' "$TMP/unit-java-filter.xml"
+  check "the other two scenarios were skipped" test "$(grep -c '<skipped' "$TMP/unit-java-filter.xml")" -eq 2
+  check "and Gradle said the build passed" grep -q '^BUILD SUCCESSFUL' "$TMP/unit-java-filter.log"
+fi
+
+scenario "The instructions say the regex must match the whole name"
+check "CLAUDE.md gives the example with .* on each side of the word" grep -qF '`./gradlew test -Dcucumber.filter.name=".*greets.*"`' "$JC"
+check "and so does its workflow" grep -qF -- '-Dcucumber.filter.name=".*<word>.*"`' "$JC"
+check "CLAUDE.md: the regex must match the whole name" grep -qF "The filter's regex must match a scenario's whole name" "$JC"
+check "CLAUDE.md: a bare word runs no scenario and still passes" has "$JC" '(`"greets"`) runs no scenario, and Gradle still says the build passed'
+check "tests/README.md gives the example with .* on each side of the word" grep -qxF '    ./gradlew test -Dcucumber.filter.name=".*plural.*"  scenarios with "plural" in their name' "$JR"
+check "tests/README.md: the regex must match the whole name" grep -qF "keeps a scenario only when the regex matches its whole name" "$JR"
+check "tests/README.md: a bare word runs no scenario and still passes" has "$JR" 'a bare word (`"plural"`) runs no scenario, and Gradle still says the'
+check "the kit's README gives the form too" grep -qF -- '-Dcucumber.filter.name=".*word.*"` (the regex must match a scenario' "$KIT/README.md"
+check "the design document says why" bash -c "unzip -p '$KIT/docs/Claude-Starter-Kit-design.odt' content.xml | grep -qF 'keeps a scenario only when the regex matches its whole name'"
+check "no example with a bare word is left in the Java type" bash -c "! grep -rnE 'cucumber\.filter\.name=\"?[A-Za-z]+\"?([ \`]|\$)' '$KIT/template/java'"
 
 # ---------- Five things from Lightlag (tests/stories/lightlag-sync.feature) ----------
 LJ=$TMP/sync-js LV=$TMP/sync-java

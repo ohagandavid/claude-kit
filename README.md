@@ -71,6 +71,8 @@ Four more hooks back it up. `own-commit.sh` checks every changed file in the wor
 
 Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (after the owner's OK) publishes a plan's tasks as issues plus a tracking issue; the swarm scripts then comment on progress and reviews, and merge commits say `Closes #N`. Nothing pushes; without a remote or `gh` everything stays local.
 
+A plan never says where things sit on the machine it was written on, because it is committed and may be published: `swarm.sh`, `review-swarm.sh` and `plan-issues.sh` stop on a plan that names a file by an absolute path (`/...`, `~...`, a drive letter), or whose prompts or spec name the folder the project sits in or the user's home folder, and say which path and how to write it (from the project's top folder, or `../<folder>/` for a folder beside it). Each type's `CLAUDE.md` gives the same rule for everything committed.
+
 ## Built to keep Claude's token use down
 
 - Test output Claude reads is quiet: a passing full run is about 5 lines instead of hundreds.
@@ -172,7 +174,7 @@ Every new project unit-tests its code, and a full run fails below 100% coverage.
 | Coverage is measured by | Node's own record (`NODE_V8_COVERAGE`), read by `tests/coverage.js` with acorn; no new package. The code is every script `index.html` loads, counted in characters without comments or blank space | JaCoCo, Gradle's own plugin, its version pinned in `build.gradle.kts`, over the JUnit tests and the stories together |
 | A full run fails unless | all the tests together ran 100% of every script, and the unit tests alone 100% of the rules (the folders the map does not mark as touching the page) | 100% of lines and 100% of branches of every class under `src/main/java` ran |
 | It says | `Coverage: 100% of the app's code ran (app 100, gui 100, main.js 100); ...`, and below 100% each script's functions and lines that never ran; `tests/out/coverage.txt` and `.json` have every script | `Coverage: 100% of lines, 100% of branches`, and below 100% each file's lines never run and branches never taken; `build/reports/jacoco/test/html/index.html` has every class line by line |
-| A narrowed run | `--story` or `UNIT_TESTS`: measured only with `--coverage`, marked as narrowed, never held. `--quick --coverage` holds the 100% without the photographs; `--plan` lists a run's stages | `--tests` or `-Dcucumber.filter.name`: neither measured nor held |
+| A narrowed run | `--story` or `UNIT_TESTS`: measured only with `--coverage`, marked as narrowed, never held. `--quick --coverage` holds the 100% without the photographs; `--plan` lists a run's stages | `--tests` or `-Dcucumber.filter.name=".*word.*"` (the regex must match a scenario's whole name): neither measured nor held |
 
 Both placeholder apps start at 100%. The Java `App` gave its choice of port a method of its own (`port(args, env)`) and `main` a body a test can call (`run`), so that every line and branch of it runs in `AppTest`. The page's own script in a Java project runs in the browser, where JaCoCo does not measure; the stories play it. Each design document gives the last full run's coverage (`{{coverage}}`).
 
