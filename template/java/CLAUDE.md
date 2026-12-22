@@ -60,9 +60,10 @@ the same kind of result. The main session conducts it with a team of subagents
    **wait for their OK**. Commit it on the branch as "Story: <name> (awaiting approval)".
    The `/story-first` skill does this.
 3. **Implement** until the story and everything else passes: `./gradlew test
-   -Dcucumber.filter.name="<regex>"` (one story) or `./gradlew test --tests '<Class>'` (one
-   JUnit class) while working, `./gradlew test` after each change. Write the unit tests
-   with the code ("Unit tests", below): a change without them is not done.
+   -Dcucumber.filter.name=".*<word>.*"` (the scenarios with that word in their name) or
+   `./gradlew test --tests '<Class>'` (one JUnit class) while working, `./gradlew test`
+   after each change. Write the unit tests with the code ("Unit tests", below): a change
+   without them is not done.
 4. **Full run.** `./docker-test.sh` (no options) must exit 0 before you hand anything back.
 5. **Design doc.** Regenerate it (section 4) so it matches the build; the owner prefers
    OpenDocument (`.odt`) over Word or PDF.
@@ -108,9 +109,11 @@ Each agent's model and effort are in the orchestra's table (section 8), which
   once: the containers share one Gradle cache and use the host's network, which Gradle
   needs to hand the cache's locks from one container to the next. Without Docker, give
   the swarm scripts the host commands that file lists in its comments.
-- Narrow while working: `./gradlew test -Dcucumber.filter.name="greets"` for one
-  scenario, `./gradlew test --tests '*HomePageTest'` for one JUnit class. Exit code 0 =
-  all passed.
+- Narrow while working: `./gradlew test -Dcucumber.filter.name=".*greets.*"` for the
+  scenarios with that word in their name, `./gradlew test --tests '*HomePageTest'` for one
+  JUnit class. The filter's regex must match a scenario's whole name: a bare word
+  (`"greets"`) runs no scenario, and Gradle still says the build passed. Exit code 0 = all
+  passed.
 - **Save tokens on output.** Gradle prints only the failed tests, each with its assertion
   and Playwright's call log, then `trace: build/traces/<test>.zip` for each failure. The
   full report is `build/reports/tests/test/index.html`; don't read it unless asked.
@@ -145,6 +148,17 @@ Each agent's model and effort are in the orchestra's table (section 8), which
   (`git worktree remove`) and delete the branch.
 - If a hook insists on a particular commit identity (cloud sessions sign commits as
   Claude), set it repo-locally with `git config user.name/user.email`, never globally.
+- **Relative paths only.** What is committed may be pushed, and a plan may be published as
+  GitHub issues. Never write where something sits on this machine: not the folder this
+  project sits in, not a home folder. Name a file from the project's top folder
+  (`docs/plans/<task>.md`) and a folder beside the project as `../<folder>/` (every worktree
+  sits beside the main checkout, so it works in each); where prose must speak of a home
+  folder, write `~`. This holds for plans (`owns`, `reads`, the contract, prompts, the
+  spec), docs, comments and commit messages; a path that is the same on every machine
+  (`/usr/bin/chromium`, one inside the Docker image) is not meant. The swarm scripts and
+  `./plan-issues.sh` stop on a plan that names a file by an absolute path (`/...`, `~/...`,
+  a drive letter), or whose words or spec name the folder this project sits in or the home
+  folder, and say which.
 
 ## 4. The design document
 

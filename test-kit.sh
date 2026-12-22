@@ -485,7 +485,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -748,6 +748,93 @@ check "swarm carried on" grep -qE '^done +board ' <<< "$out"
 out=$(cd "$D6" && GH_DOWN=1 ./review-swarm.sh docs/plans/feature.json board 2>&1); rc=$?
 check "review carried on and merged" grep -q 'merged: board into feature' <<< "$out"
 check "review exit 0" test $rc -eq 0
+
+# ---------- A plan names files by relative paths (tests/stories/plan-paths.feature) ----------
+# plan_with <jq arguments>: the sample plan with something changed
+plan_with() { jq -c "$@" <<< "$plan_gh"; }
+# stopped <project> <script> [VAR=value]: runs the script on the plan, keeps its words in $out,
+# and passes when it stopped with nothing posted, no worker started and the plan as it was
+stopped() {
+  local d=$1 script=$2 before rc; shift 2
+  before=$(md5sum < "$d/docs/plans/feature.json"); ghreset; rm -f "$FAKE/log"
+  out=$(cd "$d" && env "$@" "./$script" docs/plans/feature.json 2>&1); rc=$?
+  [ $rc -ne 0 ] && [ ! -s "$GHLOG" ] && [ ! -e "$FAKE/log" ] && [ "$(md5sum < "$d/docs/plans/feature.json")" = "$before" ]
+}
+HOW="Write a path from the project's top folder (docs/plans/<task>.md), or as ../<folder>/ for a folder beside the project."
+
+scenario "A plan that names a file by an absolute path is not published"
+PA=$(newproj paths-abs <<< "$(plan_with '.tasks[0].reads = ["/srv/reference/CLAUDE.md"]')")
+check "it stops before anything is posted to GitHub" stopped "$PA" plan-issues.sh
+check "it names the path, and where the plan has it ($out)" grep -qxF 'docs/plans/feature.json names a file by an absolute path: "/srv/reference/CLAUDE.md" (task "board", reads).' <<< "$out"
+check "and says how to write it" grep -qF "$HOW" <<< "$out"
+check "and why" grep -qF "A plan is committed and can be published as issues, so it never says where things sit on this machine." <<< "$out"
+
+scenario "A path from a home folder is refused too"
+PH=$(newproj paths-home <<< "$(plan_with '.tasks[0].owns = ["~/shop/board.txt"]')")
+check "it stops the same way" stopped "$PH" plan-issues.sh
+check "naming the path ($out)" grep -qxF 'docs/plans/feature.json names a file by an absolute path: "~/shop/board.txt" (task "board", owns).' <<< "$out"
+check "and how to write it" grep -qF "$HOW" <<< "$out"
+PH=$(newproj paths-every <<< "$(plan_with '.spec = "/srv/shop/docs/plans/feature.md" | .contract = ["~/shop/contract.md"] | .tasks[1].reads = ["C:\\shop\\art.txt", "art/c:olour.txt"]')")
+check "a drive letter, the spec and the contract are held to it as well" stopped "$PH" plan-issues.sh
+check "and every such path is named at once ($out)" grep -qxF 'docs/plans/feature.json names a file by an absolute path: "/srv/shop/docs/plans/feature.md" (the spec), "~/shop/contract.md" (the contract), "C:\shop\art.txt" (task "art", reads).' <<< "$out"
+
+scenario "A prompt or a spec that names the machine's folders is refused"
+PP=$(newproj paths-prompt <<< "$(plan_with --arg d "$TMP" '.tasks[0].prompt = "Write board.txt like \($d)/reference/board.txt"')")
+check "it stops before anything is posted" stopped "$PP" plan-issues.sh
+check "and says the plan names a folder of this machine ($out)" grep -qxF "docs/plans/feature.json names a folder of this machine: $TMP (the folder this project sits in), in the prompt of task \"board\"." <<< "$out"
+check "and how to write it" grep -qF "$HOW" <<< "$out"
+PS=$(newproj paths-spec <<< "$plan_gh")
+printf 'The board is drawn as in /home/kit-owner/notes/board.txt.\n' >> "$PS/docs/plans/feature.md"; git -C "$PS" commit -qam spec
+check "the same happens when the spec names the user's home folder" stopped "$PS" plan-issues.sh HOME=/home/kit-owner
+check "with the spec's line ($out)" grep -qxF 'docs/plans/feature.md, the spec of docs/plans/feature.json, names a folder of this machine: /home/kit-owner (your home folder), in line 2.' <<< "$out"
+ghreset
+out=$(cd "$PS" && HOME=/home/kit ./plan-issues.sh docs/plans/feature.json 2>&1); rc=$?
+check "another folder whose name only starts the same is not it ($out)" test $rc -eq 0
+# the folder by another name: the session came in through a link to it
+mkdir -p "$TMP/paths-real"; ln -s "$TMP/paths-real" "$TMP/paths-via"
+PL=$(newproj paths-real/shop <<< "$(plan_with --arg d "$TMP/paths-via" '.tasks[0].prompt = "Write board.txt like \($d)/reference/board.txt"')")
+ghreset
+out=$(cd "$TMP/paths-via/shop/docs" && ../plan-issues.sh docs/plans/feature.json 2>&1); rc=$?
+check "a link to the folder: the plan may not name it by the name the session came in by" test $rc -ne 0 -a ! -s "$GHLOG"
+check "and that is the name it is told ($out)" grep -qxF "docs/plans/feature.json names a folder of this machine: $TMP/paths-via (the folder this project sits in), in the prompt of task \"board\"." <<< "$out"
+
+scenario "The swarm does not start on such a plan"
+check "swarm.sh stops" stopped "$PA" swarm.sh
+check "with the same words ($out)" bash -c "grep -qxF 'docs/plans/feature.json names a file by an absolute path: \"/srv/reference/CLAUDE.md\" (task \"board\", reads).' <<< \"\$1\" && grep -qF \"\$2\" <<< \"\$1\"" _ "$out" "$HOW"
+check "no worktree is made" bash -c "! ls -d '$PA'-swarm-* && test \"\$(git -C '$PA' worktree list | wc -l)\" -eq 1"
+check "no branch either" bash -c "! git -C '$PA' show-ref | grep -q refs/heads/swarm/"
+check "review-swarm.sh stops on it too" stopped "$PA" review-swarm.sh
+check "with the same words ($out)" grep -qxF 'docs/plans/feature.json names a file by an absolute path: "/srv/reference/CLAUDE.md" (task "board", reads).' <<< "$out"
+check "the swarm stops on a prompt that names the folder, too" stopped "$PP" swarm.sh
+check "and says which folder ($out)" grep -qF "names a folder of this machine: $TMP (the folder this project sits in), in the prompt of task \"board\"." <<< "$out"
+
+scenario "Relative paths pass, also to a folder beside the project"
+PR=$(newproj paths-rel <<< "$(plan_with '.tasks[0].reads = ["index.html", "../reference/CLAUDE.md"] | .tasks[0].prompt = "Write board.txt as https://example.com/board shows, like ../reference/board.txt"')"); ghreset
+out=$(cd "$PR" && ./plan-issues.sh docs/plans/feature.json 2>&1); rc=$?
+check "the plan is published ($out)" test $rc -eq 0 -a "$(ghcalls 'issue create')" -eq 3
+check "the issue's body names the folder beside the project" grep -qF 'Reads**: `index.html`, `../reference/CLAUDE.md`' "$GHLOG"
+git -C "$PR" add -A && git -C "$PR" commit -qm pub
+out=$(cd "$PR" && ./swarm.sh docs/plans/feature.json board 2>&1); rc=$?
+check "swarm.sh starts the worker ($out)" bash -c "test $rc -eq 0 && grep -qE '^done +board ' <<< \"\$1\"" _ "$out"
+check "whose brief names the same path" grep -qF 'Files to read first: index.html, ../reference/CLAUDE.md' "$FAKE/log"
+
+scenario "The planner and CLAUDE.md say how to name files"
+P=$PR/.claude/agents/planner.md
+check "planner: every file from the project's top folder" has "$P" "**Name every file from the project's top folder**"
+check "planner: a folder beside the project as ../<folder>/" has "$P" 'a folder beside the project as `../<folder>/`'
+check "planner: never by an absolute path" has "$P" 'Never an absolute path'
+check "planner: in owns, reads, the contract, the prompts and the spec" grep -qF '`owns`, `reads`, `contract`, the prompts or the spec' "$P"
+check "planner: the scripts refuse such a plan" has "$P" 'refuse a plan that does'
+for t in js java; do
+  C=$KIT/template/$t/CLAUDE.md
+  check "$t CLAUDE.md: relative paths only" has "$C" '**Relative paths only.**'
+  check "$t CLAUDE.md: of everything committed or published" grep -qF 'What is committed may be pushed, and a plan may be published as' "$C"
+  check "$t CLAUDE.md: from the project's top folder" grep -qF "Name a file from the project's top folder" "$C"
+  check "$t CLAUDE.md: a folder beside the project as ../<folder>/" has "$C" 'a folder beside the project as `../<folder>/`'
+  check "$t CLAUDE.md: plans, docs, comments and commit messages" grep -qF 'docs, comments and commit messages' "$C"
+done
+check "the kit's README says what a plan may not name" grep -qF 'stop on a plan that names a file by an absolute path' "$KIT/README.md"
+check "the design document says so" bash -c "unzip -p '$KIT/docs/Claude-Starter-Kit-design.odt' content.xml | grep -qF 'A plan says nothing of the machine it was written on.'"
 
 # ---------- Guards at the commit, the stop and the start (tests/stories/session-guards.feature) ----------
 # run_hook <hook> <dir> <json>: runs a project hook as Claude Code would, from <dir>
@@ -1832,8 +1919,11 @@ else
   (cd "$UV" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test --tests '*AppTest' --console=plain > "$TMP/unit-java-narrow.log" 2>&1); rc=$?
   check "one class passes, gap or no gap" test $rc -eq 0
   check "the 100% is not checked" grep -qx '> Task :coverage SKIPPED' "$TMP/unit-java-narrow.log"
-  (cd "$UV" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test -Dcucumber.filter.name=plural --console=plain > "$TMP/unit-java-filter.log" 2>&1); rc=$?
+  # the narrowed run tests/README.md gives as its example; java-name-filter's scenarios, below, read what it ran
+  NARROW=$(sed -nE 's/^    (\.\/gradlew test -Dcucumber\.filter\.name=[^ ]+) .*/\1/p' "$UV/tests/README.md")
+  (cd "$UV" && eval "env -u TEST_CMD -u QUICK_TEST_CMD $NARROW --console=plain" > "$TMP/unit-java-filter.log" 2>&1); rc=$?
   check "nor with Cucumber's filter" bash -c "test $rc -eq 0 && grep -qx '> Task :coverage SKIPPED' '$TMP/unit-java-filter.log'"
+  cat "$UV"/build/test-results/test/TEST-feature*.xml > "$TMP/unit-java-filter.xml" 2>/dev/null
   git -C "$UV" checkout -q -- . 2>/dev/null || true
 fi
 
@@ -1934,6 +2024,40 @@ if [ -n "$FULL" ]; then
   check "a narrowed run reports, gap or no gap ($(tail -n 3 <<< "$out" | head -n 1))" bash -c "test $rc -eq 0 && grep -q '^Coverage of this narrowed run: ' <<< \"\$1\"" _ "$out"
   git -C "$PJ" checkout -q -- .
 fi
+
+# ---------- The Java type's example for one scenario (tests/stories/java-name-filter.feature) ----------
+JR=$KIT/template/java/tests/README.md JC=$KIT/template/java/CLAUDE.md
+# example <file>: the regex of the file's first narrowed run by scenario
+example() { sed -nE 's/.*\.\/gradlew test -Dcucumber\.filter\.name="([^"]+)".*/\1/p' "$1" | head -n1; }
+# whole <regex>: the placeholder story's scenarios whose whole name the regex matches, which is
+# what Cucumber's filter asks on JUnit 5
+whole() { sed -nE 's/^  Scenario: //p' "$KIT/template/java/tests/stories/counter.feature" | grep -xE -- "$1"; }
+
+scenario "The example runs the scenario it names"
+check "the README's example matches the whole name of the scenario it names" test "$(whole "$(example "$JR")")" = "Several clicks are counted in the plural"
+check "CLAUDE.md's example matches the whole name of \"The app greets the user by name\"" test "$(whole "$(example "$JC")")" = "The app greets the user by name"
+check "the bare words they gave before match no scenario's whole name" test -z "$(whole plural)$(whole greets)"
+if [ ! -s "$TMP/unit-java-filter.xml" ]; then
+  echo "skip: no real Gradle run (--no-gradle, or no Java 21)"
+else
+  # the run is the one "A narrowed Java run does not fail on the share" made, from the README's own line
+  check "the run was the README's example ($NARROW)" test "$NARROW" = './gradlew test -Dcucumber.filter.name=".*plural.*"'
+  check "the scenario it names ran and passed" grep -qE '<testcase name="Counting - Several clicks are counted in the plural" [^>]*/>' "$TMP/unit-java-filter.xml"
+  check "the other two scenarios were skipped" test "$(grep -c '<skipped' "$TMP/unit-java-filter.xml")" -eq 2
+  check "and Gradle said the build passed" grep -q '^BUILD SUCCESSFUL' "$TMP/unit-java-filter.log"
+fi
+
+scenario "The instructions say the regex must match the whole name"
+check "CLAUDE.md gives the example with .* on each side of the word" grep -qF '`./gradlew test -Dcucumber.filter.name=".*greets.*"`' "$JC"
+check "and so does its workflow" grep -qF -- '-Dcucumber.filter.name=".*<word>.*"`' "$JC"
+check "CLAUDE.md: the regex must match the whole name" grep -qF "The filter's regex must match a scenario's whole name" "$JC"
+check "CLAUDE.md: a bare word runs no scenario and still passes" has "$JC" '(`"greets"`) runs no scenario, and Gradle still says the build passed'
+check "tests/README.md gives the example with .* on each side of the word" grep -qxF '    ./gradlew test -Dcucumber.filter.name=".*plural.*"  scenarios with "plural" in their name' "$JR"
+check "tests/README.md: the regex must match the whole name" grep -qF "keeps a scenario only when the regex matches its whole name" "$JR"
+check "tests/README.md: a bare word runs no scenario and still passes" has "$JR" 'a bare word (`"plural"`) runs no scenario, and Gradle still says the'
+check "the kit's README gives the form too" grep -qF -- '-Dcucumber.filter.name=".*word.*"` (the regex must match a scenario' "$KIT/README.md"
+check "the design document says why" bash -c "unzip -p '$KIT/docs/Claude-Starter-Kit-design.odt' content.xml | grep -qF 'keeps a scenario only when the regex matches its whole name'"
+check "no example with a bare word is left in the Java type" bash -c "! grep -rnE 'cucumber\.filter\.name=\"?[A-Za-z]+\"?([ \`]|\$)' '$KIT/template/java'"
 
 # ---------- Five things from Lightlag (tests/stories/lightlag-sync.feature) ----------
 LJ=$TMP/sync-js LV=$TMP/sync-java

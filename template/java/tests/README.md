@@ -74,10 +74,13 @@ is not measured; the stories play it.
 
 ## Running
 
-    ./gradlew test                                 everything
-    ./gradlew test -Dcucumber.filter.name="plural" scenarios whose name matches
-    ./gradlew test --tests '*HomePageTest'         one JUnit class
-    ./gradlew test -DtestUser="Kim Lee"            act as another user
-    ./docker-test.sh                               everything, in Playwright's image
+    ./gradlew test                                      everything
+    ./gradlew test -Dcucumber.filter.name=".*plural.*"  scenarios with "plural" in their name
+    ./gradlew test --tests '*HomePageTest'              one JUnit class
+    ./gradlew test -DtestUser="Kim Lee"                 act as another user
+    ./docker-test.sh                                    everything, in Playwright's image
 
 Every one of these but the two narrowed runs ends with the coverage, and fails below 100%.
+Cucumber's filter keeps a scenario only when the regex matches its whole name, hence the
+`.*` on each side: a bare word (`"plural"`) runs no scenario, and Gradle still says the
+build passed.
