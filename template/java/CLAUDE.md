@@ -151,12 +151,14 @@ Each agent's model and effort are in the orchestra's table (section 8), which
 - **Relative paths only.** What is committed may be pushed, and a plan may be published as
   GitHub issues. Never write where something sits on this machine: not the folder this
   project sits in, not a home folder. Name a file from the project's top folder
-  (`docs/plans/<task>.md`), a folder beside the project as `../<folder>/` (every worktree
-  sits beside the main checkout, so it works in each), and a home folder as `~`. This holds
-  for plans (`owns`, `reads`, prompts, the spec), docs, comments and commit messages; a path
-  that is the same on every machine (`/usr/bin/chromium`, one inside the Docker image) is
-  not meant. The swarm scripts and `./plan-issues.sh` refuse a plan that breaks it, and say
-  which path.
+  (`docs/plans/<task>.md`) and a folder beside the project as `../<folder>/` (every worktree
+  sits beside the main checkout, so it works in each); where prose must speak of a home
+  folder, write `~`. This holds for plans (`owns`, `reads`, the contract, prompts, the
+  spec), docs, comments and commit messages; a path that is the same on every machine
+  (`/usr/bin/chromium`, one inside the Docker image) is not meant. The swarm scripts and
+  `./plan-issues.sh` stop on a plan that names a file by an absolute path (`/...`, `~/...`,
+  a drive letter), or whose words or spec name the folder this project sits in or the home
+  folder, and say which.
 
 ## 4. The design document
 

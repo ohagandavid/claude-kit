@@ -97,7 +97,7 @@ $PLAN_PATHS_HOW"
     where=$(jq -nRr --arg d "$dir" "$PLAN_PATHS_JQ"' first(inputs | select(names($d)) | input_line_number)' "$SPEC")
     [ -z "$where" ] || die "$SPEC, the spec of $PLAN, names a folder of this machine: $dir ($what), in line $where.
 $PLAN_PATHS_HOW"
-  done < <(machine_folders)
+  done < <(machine_folders | awk -F'\t' '!seen[$1]++')   # each folder once
 }
 plan_ids() { jq -r '.tasks[].id' "$PLAN"; }
 plan_has() { jq -e --arg id "$1" 'any(.tasks[]; .id == $id)' "$PLAN" >/dev/null; }
