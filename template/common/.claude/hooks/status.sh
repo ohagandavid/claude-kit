@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SessionStart hook: tells a new session in a few lines where it stands, so it doesn't start
-# cold beside other sessions: the branch and worktree, the task claimed here, a story waiting
-# for the owner's OK, the last test run's failures, and plans with tasks not yet merged.
+# cold beside other sessions: the branch and worktree, the task claimed here, how a request
+# starts (the /story-first-request skill), a story waiting for the owner's OK, the last test
+# run's failures, and plans with tasks not yet merged.
 # Each line appears only when it has something to say. Its output goes to Claude as context.
 input=$([ -t 0 ] || cat)
 cwd=$(command -v jq >/dev/null && jq -r '.cwd // empty' <<< "$input" 2>/dev/null)
@@ -20,6 +21,12 @@ echo "$line."
 
 claim=$(realpath -m "$(git rev-parse --git-path orchestra-task)")
 [ -f "$claim" ] && [ -x .claude/own-task.sh ] && .claude/own-task.sh 2>/dev/null | head -n 2
+# How a request starts, for the session the owner talks to. A worktree with a claimed task
+# is an implementer's or a swarm worker's, whose job is that one task: told this, it might
+# start a story of its own. A project without the skill is not sent to it.
+if [ ! -f "$claim" ] && [ -f .claude/skills/story-first-request/SKILL.md ]; then
+  echo "Every request from the owner (feature, change or fix) runs through /story-first-request: the story and the owner's OK before any code."
+fi
 
 subject=$(git log -1 --format=%s 2>/dev/null)
 case $subject in
