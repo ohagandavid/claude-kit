@@ -43,13 +43,19 @@ the same kind of result. The main session conducts it with a team of subagents
 
 ## 0. The request workflow
 
+**Every request runs through the `/story-first-request` skill.** The main session loads it
+before anything else, for every feature, change or fix, however small, and keeps to it until
+the request is merged. The skill and this section are one loop: the skill conducts it (the
+order, and the stops for the owner), and the steps below have this project type's commands.
+A subagent or a swarm worker with one task of a plan carries on with that task.
+
 1. **Branch.** Every request gets its own branch from `main` (and, locally, its own
    worktree; see section 1). Name it after the request: `git worktree add
    ../__project__-<task> -b <task> main`.
 2. **Story first.** Before any code, write the request as a Gherkin story in
    `tests/stories/<task>.feature` (or a screen in `tests/stories/screens.feature`), in the
    words a user would use. Show it to the owner and **wait for their OK**. Commit it on
-   the branch as "Story: <name> (awaiting approval)". The `/story-first` skill does this.
+   the branch as "Story: <name> (awaiting approval)". This is the first half of `/story-first-request`.
 3. **Implement** until the story and everything else passes: `./docker-test.sh --story
    <regex>` while working, `./docker-test.sh --quick` after each change. Write the unit
    tests with the code ("Unit tests", below): a change without them is not done.
@@ -60,7 +66,7 @@ the same kind of result. The main session conducts it with a team of subagents
 7. **Publish an artifact** of the app in claude.ai for the owner to try (leave out the
    files listed in section 5).
 8. **Push only after the owner says so.** Pushing `main` may deploy (GitHub Pages).
-   The `/ship-it` skill does steps 4 to 7.
+   The `/ship-it` skill, the finish of `/story-first-request`, does steps 4 to 7.
 
 Who does each step: `story-writer` (2), `planner`, then `unit-tester` and `implementer`,
 `designer`, or the swarm scripts (3), `test-runner` (3, 4, 6), `screen-describer` for changed

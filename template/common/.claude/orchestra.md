@@ -36,6 +36,9 @@ writes the tests and the code; Haiku does the high-volume, low-judgement work.
 
 ## A request, step by step
 
+Before step 1 the main session loads the `/story-first-request` skill, for every request,
+however small: it conducts these steps and says where to stop for the owner.
+
 1. **Branch** (the main session), as in the request workflow above.
 2. **Story**: hand the request to `story-writer`. Show the owner the whole story and the
    choices it lists, and **wait for their OK**. Nothing else starts before it.

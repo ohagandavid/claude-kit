@@ -8,15 +8,17 @@ into a new project, so these rules and `.claude/` here never reach one.
   Placeholders `__PROJECT__`, `__project__`, `__package__`, `__pkgpath__` are filled by
   `init.sh`. Files only the kit needs (this file, `test-kit.sh`, `docs/`, `tests/stories/`)
   stay outside it.
-- **Story first**, as in the projects: a branch (and a worktree beside this checkout) per
-  request, `tests/stories/<task>.feature` committed alone as `Story: <name> (awaiting
-  approval)`, and no code before the owner's OK.
+- **Story first**: a request on the kit is the story-first-request loop, as in the projects
+  (`template/common/.claude/skills/story-first-request/SKILL.md`): a branch (and a worktree
+  beside this checkout) per request, `tests/stories/<task>.feature` committed alone as
+  `Story: <name> (awaiting approval)`, and no code before the owner's OK. What differs here:
+  `./test-kit.sh` for the tests, `docs/make-kit-doc.sh` for the document, and no artifact.
 - **`./test-kit.sh` must exit 0** before anything is handed back (`--no-gradle` while
   working, a few seconds; the full run, with a few real Gradle runs, before the merge;
-  `--full` also builds a project of each type in Docker; `--live` also runs one real Claude
-  Code session on Haiku, 10 to 15 cents, for what only the real thing shows: run it when a
-  change touches hooks, settings or agents). Every story's scenarios get
-  checks in `test-kit.sh`, under the scenario's own name.
+  `--full` also builds a project of each type in Docker; `--live` also runs two real Claude
+  Code sessions on Haiku, 15 to 20 cents, for what only the real thing shows: run it when a
+  change touches hooks, settings, agents or the request loop's skills). Every story's
+  scenarios get checks in `test-kit.sh`, under the scenario's own name.
 - **Design doc**: keep `docs/design.md` true to the kit, then `docs/make-kit-doc.sh` for
   `docs/Claude-Starter-Kit-design.odt`; keep `README.md` in step.
 - **Merge to `main` locally**, re-run `./test-kit.sh` there; never push without the owner's OK.

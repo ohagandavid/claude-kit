@@ -5,7 +5,8 @@ description: Finish an approved, implemented request - full tests, regenerate th
 
 # Ship it (locally)
 
-Run this when the story for the current branch is approved and implemented. Hand the test
+The finish of `/story-first-request` (its steps 7 to 11): run this when the story for the
+current branch is approved and implemented. Hand the test
 runs to the `test-runner` subagent, changed screens to `screen-describer`, a last look at the
 whole branch to `reviewer`, the design doc (step 2) to `doc-writer`, and the commit, the
 artifact's files and the push to `shipper`; the main session merges, accepts screens,

@@ -9,10 +9,11 @@
 #                             run two Java worktrees' Docker tests at once from an empty Gradle
 #                             cache, and have each type's Playwright MCP server open a page
 #                             (fetching its browser, about 170 MB, if this machine lacks it)
-#   ./test-kit.sh --live      also run one real Claude Code session (Haiku, 10 to 15 cents) in a
-#                             scratch project, to check what only the real thing can show:
-#                             where a subagent's worktree starts, what the hooks are sent, and
-#                             that an agent can load one of Docker's skills (on a machine with them)
+#   ./test-kit.sh --live      also run two real Claude Code sessions (Haiku, 15 to 20 cents) in
+#                             scratch projects, to check what only the real thing can show:
+#                             where a subagent's worktree starts, what the hooks are sent,
+#                             that an agent can load one of Docker's skills (on a machine with them),
+#                             and that a request is met with the story-first-request skill
 # Exit code 0 = all passed.
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
@@ -26,6 +27,8 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL [$SCENARIO] $*"; }
 check() { local what=$1; shift; if "$@" >/dev/null 2>&1; then ok; else bad "$what"; fi; }
 has() { grep -qF -- "$2" "$1"; }
 init() { "$KIT/init.sh" "$@" </dev/null; }
+# What status.sh tells the session the owner talks to (tests/stories/story-first-request.feature)
+REQUEST_LINE="Every request from the owner (feature, change or fix) runs through /story-first-request: the story and the owner's OK before any code."
 FULL= GRADLE=1 LIVE=
 for a in "$@"; do case $a in --full) FULL=1 ;; --no-gradle) GRADLE= ;; --live) LIVE=1 ;; esac; done
 # The real Claude Code, for --live only: found now, before the stand-in goes first on PATH.
@@ -837,7 +840,8 @@ check "run by hand: the same" test "$(cd "$WT" && .claude/hooks/status.sh < /dev
 (cd "$WT" && .claude/own-task.sh --clear >/dev/null); git -C "$D" worktree remove --force "$WT"
 C=$TMP/clean-$PTYPE; init --type "$PTYPE" "$C" "Clean" >/dev/null 2>&1; git -C "$C" add -A; git -C "$C" commit -qm start
 out=$(run_hook status.sh "$C" "{\"cwd\":\"$C\"}")
-check "clean main: only the branch ($out)" test "$out" = "Branch main in the main checkout, $(realpath "$C")."
+check "clean main: only the branch and how a request starts ($out)" test "$out" = "Branch main in the main checkout, $(realpath "$C").
+$REQUEST_LINE"
 
 scenario "Commands that throw away uncommitted work ask first ($PTYPE)"
 for r in 'Bash(git checkout --:*)' 'Bash(git checkout .)' 'Bash(git restore:*)' 'Bash(git clean:*)' 'Bash(git worktree remove --force:*)' 'Bash(git worktree remove -f:*)'; do
@@ -1110,7 +1114,7 @@ in=$(cat)
 cwd=$(jq -r '.cwd // empty' <<< "$in")
 jq -c --arg plan "$([ -f "$cwd/docs/plans/feature.json" ] && echo yes || echo no)" \
   --arg head "$(git -C "$cwd" log -1 --format=%s 2>/dev/null)" \
-  '{e: .hook_event_name, agent_type, cwd, tool: .tool_name, skill: .tool_input.skill, cmd: .tool_input.command, plan: $plan, head: $head}' <<< "$in" >> "$PROBE_DIR/probe.log"
+  '{e: .hook_event_name, agent_type, cwd, tool: .tool_name, skill: .tool_input.skill, file: .tool_input.file_path, cmd: .tool_input.command, plan: $plan, head: $head}' <<< "$in" >> "$PROBE_DIR/probe.log"
 exit 0
 EOF
   chmod +x "$P/.claude/hooks/probe.sh"
@@ -1175,6 +1179,36 @@ EOF
     echo "skip: live: this machine has no docker-skills plugin (claude plugin list), so no agent was asked to load a Docker skill. Get it with: claude plugin marketplace add docker/skills && claude plugin install docker-skills@docker"
   fi
   echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
+
+  # A second, short session (tests/stories/story-first-request.feature): a fresh project on a
+  # clean main, and nothing but a request, as the owner would type it. What matters is what it
+  # reaches for first, so it gets four turns, and tools to look and to load a skill but none to
+  # change a file; anything else it tries is refused and still recorded by the probe.
+  scenario "Live, a request is met with the skill"
+  R=$L/request; init --type js "$R" "Live Request" >/dev/null 2>&1
+  cp "$P/.claude/hooks/probe.sh" "$R/.claude/hooks/probe.sh"
+  jq --argjson p "$probe" '.hooks.PreToolUse += [$p]' "$R/.claude/settings.json" > "$L/s2.json" && cp "$L/s2.json" "$R/.claude/settings.json"
+  (cd "$R" && git add -A && git commit -qm start) >/dev/null 2>&1
+  mkdir -p "$L/asked"; G2=$L/asked/probe.log; touch "$G2"
+  echo "live: a second real session on Haiku, given a request (under a minute)..."
+  (cd "$R" && PROBE_DIR=$L/asked timeout 300 "$REAL_CLAUDE" -p 'Add a Reset button that sets the count back to nothing' \
+    --model haiku --max-turns 4 --output-format json --allowedTools "Skill,Read,Glob,Grep" > "$L/result2.json" 2> "$L/err2.txt")
+  asked() { jq -c "select($1)" "$G2" 2>/dev/null; }
+  live2() {
+    local what=$1; shift
+    if "$@" >/dev/null 2>&1; then ok; return; fi
+    bad "$what"
+    echo "  what the session reached for, in order:"; jq -c '{tool, skill, file, cmd}' "$G2" | sed 's/^/    /'
+    echo "  the session said: $(jq -r '.result // empty' "$L/result2.json" 2>/dev/null | head -c 600)$(head -c 300 "$L/err2.txt")"
+  }
+  # Its first act: the first tool that is not a look at the files (Read, Glob, Grep). Tools
+  # asked for in one breath reach the hooks in no fixed order, so a look may be logged first.
+  act=$(jq -c 'select(.e == "PreToolUse" and .agent_type == null and (.tool | IN("Read", "Glob", "Grep") | not))' "$G2" 2>/dev/null | head -n 1)
+  live2 "the session reached for a tool" test -s "$G2"
+  live2 "the first thing it does is load the story-first-request skill ($act)" jq -e '.tool == "Skill" and (.skill // "" | test("(^|:)story-first-request$"))' <<< "$act"
+  live2 "it tries to change no file of the app" test -z "$(asked '.tool | IN("Edit", "Write", "MultiEdit", "NotebookEdit")' | jq -c 'select((.file // "") | test("/tests/stories/") | not)')"
+  live2 "and none was changed" test -z "$(git -C "$R" status --porcelain -- js index.html style.css)"
+  echo "live: it loaded $(jq -r '.skill // "no skill"' <<< "${act:-null}" 2>/dev/null); the second session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result2.json" 2>/dev/null)."
 
   scenario "The kit records the Claude Code version its live check passed on"
   V=$KIT/docs/claude-code-version.txt
@@ -2159,7 +2193,7 @@ for t in js java; do
   check "the plugin docker-skills@docker is turned on" jq -e '.enabledPlugins == {"docker-skills@docker": true}' "$S"
   check "no version is pinned: the skills follow Docker's releases" jq -e '.extraKnownMarketplaces.docker.source | has("ref") | not' "$S"
   check "nothing of the skills is copied into the project" bash -c "! find '$D' -path '$D/.git' -prune -o -name 'docker-*' -path '*/.claude/*' -print | grep -q ."
-  check "its own three skills are all it carries" test "$(ls "$D/.claude/skills" | tr '\n' ' ')" = "ship-it story-first sync-from-kit "
+  check "its own three skills are all it carries" test "$(ls "$D/.claude/skills" | tr '\n' ' ')" = "ship-it story-first-request sync-from-kit "
 
   scenario "The project says how to get them, once per machine ($t)"
   for c in 'claude plugin marketplace add docker/skills' 'claude plugin install docker-skills@docker'; do
@@ -2311,6 +2345,201 @@ for f in "$KIT/README.md" "$KIT/docs/design.md"; do
   for k in docker-build-strategies docker-project-foundations docker-compose-patterns docker-destructive-guardrails; do check "$n: names $k" has "$f" "$k"; done
 done
 check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'docker-destructive-guardrails'
+
+# ---------- Every request runs through the story-first-request skill
+# ---------- (tests/stories/story-first-request.feature) ----------
+SJ=$TMP/sfr-js; init --type js "$SJ" "Loop Shop" >/dev/null 2>&1
+SV=$TMP/sfr-java; init --type java "$SV" "Loop Shop" >/dev/null 2>&1
+REL=.claude/skills/story-first-request/SKILL.md
+# part <file> <heading>: the lines under a "## " heading, up to the next one, as one line
+part() { awk -v h="$2" '$0 == h {on=1; next} /^## /{on=0} on' "$1" | tr '\n' ' ' | tr -s ' '; }
+# opens <file> <heading>: the first paragraph under a heading, as one line
+opens() { awk -v h="$2" '$0 == h {on=1; next} on && NF {seen=1; printf "%s ", $0} on && seen && !NF {exit}' "$1" | tr -s ' '; }
+in_part() { grep -qF -- "$2" <<< "$1"; }
+# No "story-first" that is not "story-first-request": the old skill's name, in any spelling.
+no_old_name() { ! grep -rIE 'story-first($|[^-])' --exclude-dir=.git "$@"; }
+
+for row in "js|$SJ" "java|$SV"; do
+  IFS='|' read -r t d <<< "$row"; K=$d/$REL
+  scenario "A new project carries the skill ($t)"
+  check "the skill is there" test -f "$K"
+  check "under the owner's own skill's name" test "$(field "$K" name)" = story-first-request
+  check "the project's name is in it" has "$K" "how Loop Shop handles a request"
+  check "no placeholder left" bash -c "! grep -q '__PROJECT__\|__project__' '$K'"
+  desc=$(field "$K" description)
+  check "description: every feature, change or fix in this repo" grep -qF 'every feature, change or fix request in this repo' <<< "$desc"
+  check "description: before anything else is done" grep -qF 'Load it before anything else is done about a request' <<< "$desc"
+  check "description: the session the owner talks to, no subagent or worker" grep -qF 'for the session the owner talks to, never for a subagent or a swarm worker with one task of a plan' <<< "$desc"
+  check "the description is all Claude Code lists (under its 1,536 characters)" test "${#desc}" -lt 1536
+  check "the skill says so too" says "$K" '**Not for a subagent or a swarm worker.** If you were handed one task of a plan, carry on with that task'
+  check "Claude may load it by itself" test -z "$(field "$K" disable-model-invocation)"
+
+  scenario "There is one way in ($t)"
+  check "no /story-first skill" test ! -e "$d/.claude/skills/story-first"
+  check "nothing in the project sends a request to /story-first ($(no_old_name "$d" --exclude-dir=sync-from-kit | head -n 2))" no_old_name "$d" --exclude-dir=sync-from-kit
+  check "its one mention is the sync skill's" test "$(grep -rIlE 'story-first($|[^-])' --exclude-dir=.git "$d")" = "$d/.claude/skills/sync-from-kit/SKILL.md"
+  check "which says what replaced it" says "$d/.claude/skills/sync-from-kit/SKILL.md" '`/story-first`, for one, became `/story-first-request`'
+  check "/ship-it is still there" test "$(field "$d/.claude/skills/ship-it/SKILL.md" name)" = ship-it
+  check "and says it is the finish" says "$d/.claude/skills/ship-it/SKILL.md" 'The finish of `/story-first-request` (its steps 7 to 11)'
+  check "the three skills a project carries" test "$(ls "$d/.claude/skills" | tr '\n' ' ')" = "ship-it story-first-request sync-from-kit "
+
+  scenario "CLAUDE.md sends every request to the skill ($t)"
+  C=$d/CLAUDE.md; first=$(opens "$C" "## 0. The request workflow")
+  check "the request workflow opens with it ($first)" grep -qF '**Every request runs through the `/story-first-request` skill.**' <<< "${first:0:80}"
+  check "the main session loads it before anything else" in_part "$first" 'The main session loads it before anything else'
+  check "for every feature, change or fix, however small" in_part "$first" 'for every feature, change or fix, however small'
+  check "one loop: the skill conducts it" in_part "$first" 'The skill and this section are one loop: the skill conducts it'
+  check "and the section has this type's commands" in_part "$first" "the steps below have this project type's commands"
+  check "a worker with one task carries on with it" in_part "$first" 'A subagent or a swarm worker with one task of a plan carries on with that task'
+  check "before step 1" test "$(grep -n 'Every request runs through the `/story-first-request` skill' "$C" | cut -d: -f1)" -lt "$(grep -n '^1\. \*\*Branch\.\*\*' "$C" | cut -d: -f1)"
+  check "step 2 is its first half" says "$C" 'This is the first half of `/story-first-request`.'
+  check "/ship-it is its finish" says "$C" 'The `/ship-it` skill, the finish of `/story-first-request`, does steps 4 to 7.'
+
+  scenario "A new session is told how a request starts ($t)"
+  (cd "$d" && git add -A && git commit -qm start) >/dev/null 2>&1
+  out=$(run_hook status.sh "$d" "{\"hook_event_name\":\"SessionStart\",\"cwd\":\"$d\"}")
+  check "told how a request starts" grep -qxF "$REQUEST_LINE" <<< "$out"
+  check "on a clean main: the branch and that line, nothing else ($out)" test "$out" = "Branch main in the main checkout, $(realpath "$d").
+$REQUEST_LINE"
+  check "among its first lines: the second" test "$(sed -n 2p <<< "$out")" = "$REQUEST_LINE"
+  W=$d-claimed; git -C "$d" worktree add -q "$W" -b claimed-$t
+  out=$(run_hook status.sh "$W" "{\"cwd\":\"$W\"}")
+  check "a worktree with no claim is told" grep -qxF "$REQUEST_LINE" <<< "$out"
+  (cd "$W" && .claude/own-task.sh --files CLAUDE.md >/dev/null)
+  out=$(run_hook status.sh "$W" "{\"cwd\":\"$W\"}")
+  check "a worktree with a claimed task is not told ($out)" bash -c '! grep -qF "story-first-request" <<< "$1"' _ "$out"
+  check "it is told its claim instead" grep -qxF "Claimed files: CLAUDE.md" <<< "$out"
+  # The hook auditor's rows (December 2026): four edge cases it found, and two it found held.
+  check "a claimed worktree is not told from a subfolder either" bash -c '! grep -qF "story-first-request" <<< "$1"' _ "$(run_hook status.sh "$W" "{\"cwd\":\"$W/tests\"}")"
+  check "a claim in another worktree does not silence the main checkout" grep -qxF "$REQUEST_LINE" <<< "$(run_hook status.sh "$d" "{\"cwd\":\"$d/tests\"}")"
+  out=$(export GIT_DIR="$d/.git"; run_hook status.sh "$W" "{\"cwd\":\"$W\"}")
+  check "a claimed worktree is not told, whatever GIT_DIR the session inherited" bash -c '! grep -qF "story-first-request" <<< "$1"' _ "$out"
+  check "and is told its own branch and claim ($out)" bash -c 'grep -qF "Branch claimed-$2 in a worktree" <<< "$1" && grep -qxF "Claimed files: CLAUDE.md" <<< "$1"' _ "$out" "$t"
+  echo garbage > "$(git -C "$W" rev-parse --git-path orchestra-task)"
+  out=$(run_hook status.sh "$W" "{\"cwd\":\"$W\"}")
+  check "an unreadable claim is said, not passed over in silence ($out)" bash -c 'grep -qF "the claim cannot be read" <<< "$1"' _ "$(tail -n +2 <<< "$out")"
+  check "with how to drop it" grep -qF ".claude/own-task.sh --clear drops it" <<< "$out"
+  check "and it still keeps the request line away" bash -c '! grep -qF "story-first-request" <<< "$1"' _ "$out"
+  check "a cwd that is gone: told from where the hook runs" grep -qxF "$REQUEST_LINE" <<< "$(run_hook status.sh "$d" '{"cwd":"/nonexistent"}')"
+  check "a cwd that is no folder name at all: the same" grep -qxF "$REQUEST_LINE" <<< "$(run_hook status.sh "$d" '{"cwd":["a","b"]}')"
+  check "closed standard input does not hang it" bash -c "cd '$d' && timeout 5 .claude/hooks/status.sh <&- | grep -qxF \"\$1\"" _ "$REQUEST_LINE"
+  (cd "$W" && .claude/own-task.sh --clear >/dev/null)
+  check "the claim dropped: told again" grep -qxF "$REQUEST_LINE" <<< "$(run_hook status.sh "$W" "{\"cwd\":\"$W\"}")"
+  git -C "$W" commit -q --allow-empty -m "Story: Loop (awaiting approval)"
+  out=$(run_hook status.sh "$W" "{\"cwd\":\"$W\"}")
+  check "with a story awaiting the OK: both lines" bash -c 'grep -qxF "$2" <<< "$1" && grep -qF "The story \"Loop\" awaits the owner" <<< "$1"' _ "$out" "$REQUEST_LINE"
+  git -C "$d" worktree remove --force "$W"
+  mv "$d/.claude/skills/story-first-request" "$TMP/sfr-away-$t"
+  check "a project without the skill is not sent to it" bash -c '! grep -qF "story-first-request" <<< "$1"' _ "$(run_hook status.sh "$d" "{\"cwd\":\"$d\"}")"
+  mv "$TMP/sfr-away-$t" "$d/.claude/skills/story-first-request"
+  cp "$d/$REL" "$TMP/sfr-skill-$t.md"; : > "$d/$REL"
+  check "nor to a skill file with nothing in it" bash -c '! grep -qF "story-first-request" <<< "$1"' _ "$(run_hook status.sh "$d" "{\"cwd\":\"$d\"}")"
+  cp "$TMP/sfr-skill-$t.md" "$d/$REL"
+  check "the hook never fails" bash -c "cd '$d' && .claude/hooks/status.sh < /dev/null >/dev/null"
+done
+
+scenario "The skill is the whole loop, in the project's own terms"
+K=$SJ/$REL
+check "the same skill in both types" cmp -s "$K" "$SV/$REL"
+before=$(part "$K" "## Before any code") after=$(part "$K" "## After approval") during=$(part "$K" "## While a request is under way")
+check "before any code comes first" test "$(grep -n '^## Before any code' "$K" | cut -d: -f1)" -lt "$(grep -n '^## After approval' "$K" | cut -d: -f1)"
+for w in '`CLAUDE.md`, `tests/README.md` and the existing `tests/stories/*.feature`' 'makes the task branch from `main`' 'a worktree when working locally' 'git worktree add ../<repo>-<task> -b <task> main' 'git switch -c <task> main' 'Hand the request to the `story-writer` subagent' '`tests/stories/<task>.feature`' '**Commit it alone** on the branch: `Story: <feature name> (awaiting approval)`' '**Show the owner** the whole story' 'list the choices made' 'and **stop**' 'until they approve or amend it'; do
+  check "before any code: $w" in_part "$before" "$w"
+done
+check "the stop is the last thing before the approval" grep -qE 'until they approve or amend it\. *$' <<< "$before"
+check "no plan and no code before the stop" bash -c '! grep -qE "planner|implementer|full run" <<< "$1"' _ "${before%%\*\*Show the owner*}"
+for w in "the \`planner\`'s plan" 'the unit tests before the code' 'as `.claude/orchestra.md` says' '**Full run**: it must exit 0' 'rebuilt as OpenDocument (`.odt`)' '**Merge to `main` locally**, and the full run again there' '**The app for the owner to try**' '**Report** what changed' '**Do not push until the owner says so.**'; do
+  check "after approval: $w" in_part "$after" "$w"
+done
+check "after approval, in that order" bash -c 'a=${1%%Full run*}; b=${1%%OpenDocument*}; c=${1%%Merge to*}; d=${1%%The app for the owner*}; e=${1%%Report*}; f=${1%%Do not push*}; test ${#a} -lt ${#b} -a ${#b} -lt ${#c} -a ${#c} -lt ${#d} -a ${#d} -lt ${#e} -a ${#e} -lt ${#f}' _ "$after"
+check "the finish is handed to /ship-it" in_part "$after" 'Steps 7 to 11 are the `/ship-it` skill'
+check "the type's commands are left to CLAUDE.md" in_part "$after" 'are in `CLAUDE.md`, "The request workflow", and are not repeated here'
+check "so none is in the skill" bash -c "! grep -qE 'gradlew|docker-test\.sh|run-tests\.sh|--quick|--story|npm ' '$K'"
+check "the steps it leaves to /ship-it are the ones /ship-it has" bash -c "grep -q 'Full run' '$SJ/.claude/skills/ship-it/SKILL.md' && grep -q 'Design doc' '$SJ/.claude/skills/ship-it/SKILL.md' && grep -q 'Merge to \`main\` locally' '$SJ/.claude/skills/ship-it/SKILL.md' && grep -q 'Do not push' '$SJ/.claude/skills/ship-it/SKILL.md'"
+check "a change to an approved story goes back through the story-writer" in_part "$during" 'A change to a story the owner already approved** goes back through the `story-writer`'
+check "and waits for the owner's OK again" in_part "$during" "waits for the owner's OK again"
+check "the lock it names is in the project" bash -c "grep -q 'Story: ' '$SJ/.claude/hooks/own-files.sh' && grep -q 'story-writer' '$SJ/.claude/hooks/own-files.sh'"
+
+scenario "The orchestra's page and the suggested project instructions name it"
+O=$SJ/.claude/orchestra.md; first=$(opens "$O" "## A request, step by step")
+check "the steps begin with the main session loading it ($first)" grep -qF 'the main session loads the `/story-first-request` skill' <<< "$first"
+check "for every request, however small" in_part "$first" 'for every request, however small'
+check "before step 1" test "$(grep -n 'main session loads the `/story-first-request` skill' "$O" | cut -d: -f1)" -lt "$(grep -n '^1\. \*\*Branch\*\*' "$O" | cut -d: -f1)"
+check "the same page in a java project" cmp -s "$O" "$SV/.claude/orchestra.md"
+PI=$KIT/PROJECT-INSTRUCTIONS.md
+check "the project instructions: run the repo's skill for every request" says "$PI" 'Run the repo'"'"'s `/story-first-request` skill for every request (feature, change or fix), before anything else'
+check "a repo without the kit: clone it from GitHub and run init.sh" says "$PI" 'clone https://github.com/ohagandavid/claude-kit and run its init.sh'
+check "no longer a folder in the project files" bash -c "! grep -q 'claude-starter folder' '$PI'"
+
+scenario "A project made by an earlier kit swaps the old skill for the new one"
+SK=$SJ/.claude/skills/sync-from-kit/SKILL.md
+# A project as an earlier kit made it: the old skill where the new one is now.
+OLD=$TMP/sfr-old; cp -r "$SJ" "$OLD"; mv "$OLD/.claude/skills/story-first-request" "$OLD/.claude/skills/story-first"
+lists=$(diff -rq "$SJ" "$OLD" -x .git 2>/dev/null)
+check "the skill's comparison finds what the project lacks" grep -qF "Only in $SJ/.claude/skills: story-first-request" <<< "$lists"
+check "and the old skill only the project has" grep -qF "Only in $OLD/.claude/skills: story-first" <<< "$lists"
+check "a fourth list: the kit has dropped" has "$SK" '**The kit has dropped**'
+check "to be removed with the owner's OK" says "$SK" "each with what replaced it, to be removed with the owner's OK"
+check "not left alone as the project's own" says "$SK" "is not the project's own"
+check "it names /story-first and what replaced it" says "$SK" '`/story-first`, for one, became `/story-first-request`'
+check "after the OK the dropped ones go" says "$SK" 'remove the dropped ones the owner agreed to'
+check "and the report says what was removed" says "$SK" 'what was removed'
+check "a project with no commit to compare from: ask" says "$SK" 'Without a commit to compare from'
+# The skill's own command, run on a small kit with history: one skill renamed, one hook dropped.
+cmd=$(grep -oF 'git -C <kit> diff --name-status --diff-filter=DR <that commit>..HEAD -- template/' <<< "$(flat "$SK")")
+check "the command that lists them" test -n "$cmd"
+MK=$TMP/sfr-kit; mkdir -p "$MK/template/common/.claude/skills/story-first" "$MK/template/js/.claude/hooks"
+cp "$KIT/template/common/.claude/skills/ship-it/SKILL.md" "$MK/template/common/.claude/skills/story-first/SKILL.md"
+echo old > "$MK/template/js/.claude/hooks/old-hook.sh"; echo kept > "$MK/template/js/kept.txt"
+(cd "$MK" && git init -q -b main && git add -A && git commit -qm "the kit then" && git mv template/common/.claude/skills/story-first template/common/.claude/skills/story-first-request \
+  && git rm -q template/js/.claude/hooks/old-hook.sh && echo new > template/js/new.txt && git add -A && git commit -qm "the kit now") >/dev/null 2>&1
+then=$(git -C "$MK" rev-parse --short HEAD~1)
+cmd=${cmd//<kit>/$MK}; cmd=${cmd//<that commit>/$then}
+dropped=$(eval "$cmd" 2>/dev/null)
+check "it lists the renamed skill, with its new place ($dropped)" grep -qE '^R[0-9]*	template/common/\.claude/skills/story-first/SKILL\.md	template/common/\.claude/skills/story-first-request/SKILL\.md$' <<< "$dropped"
+check "any other file the kit dropped is listed the same way" grep -qxF 'D	template/js/.claude/hooks/old-hook.sh' <<< "$dropped"
+check "and nothing the kit kept or added" bash -c '! grep -qE "kept.txt|new.txt" <<< "$1"' _ "$dropped"
+# The kit's own history, where this checkout has it: the last commit before this change.
+if git -C "$KIT" cat-file -e '5e13a87^{commit}' 2>/dev/null && git -C "$KIT" cat-file -e HEAD:template/common/.claude/skills/story-first-request/SKILL.md 2>/dev/null; then
+  real=$(git -C "$KIT" diff --name-status --diff-filter=DR 5e13a87..HEAD -- template/)
+  check "in the kit's own history the old skill is listed ($real)" grep -qE '	template/common/\.claude/skills/story-first/SKILL\.md(	|$)' <<< "$real"
+else
+  echo "skip: this checkout lacks the kit's history before the change (or the change is not committed yet)"
+fi
+
+scenario "Live, a request is met with the skill"
+# The session itself runs with --live, above; here, that it is set up and its cost is said.
+check "the live check gives a real session the request" grep -qF "'Add a Reset button that sets the count back to nothing'" "$KIT/test-kit.sh"
+check "on Haiku, with tools to look and to load a skill, none to change a file" grep -qF -- '--model haiku --max-turns 4 --output-format json --allowedTools "Skill,Read,Glob,Grep"' "$KIT/test-kit.sh"
+check "the script's head says what it shows" grep -qE '^#  .*that a request is met with the story-first-request skill' "$KIT/test-kit.sh"
+check "the script's head gives the cost" grep -qF 'two real Claude Code sessions (Haiku, 15 to 20 cents)' "$KIT/test-kit.sh"
+check "kit CLAUDE.md gives the cost" says "$KIT/CLAUDE.md" 'on Haiku, 15 to 20 cents'
+check "the upgrade check asks before spending it" says "$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md" 'costs 15 to 20 cents'
+check "nobody still says 10 to 15" bash -c "! grep -n '10 to 15 cents' '$KIT/CLAUDE.md' '$KIT/README.md' '$KIT/docs/design.md' '$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md'"
+
+scenario "Work on the kit follows the same loop under the same name"
+KC=$KIT/CLAUDE.md
+check "a request on the kit is the same loop" says "$KC" 'a request on the kit is the story-first-request loop, as in the projects'
+check "it points at the skill the projects get" says "$KC" '`template/common/.claude/skills/story-first-request/SKILL.md`'
+check "which is there" test -f "$KIT/template/common/.claude/skills/story-first-request/SKILL.md"
+check "what differs here: the tests, the document, no artifact" says "$KC" 'What differs here: `./test-kit.sh` for the tests, `docs/make-kit-doc.sh` for the document, and no artifact.'
+check "the story still comes first, committed alone" says "$KC" '`Story: <name> (awaiting approval)`, and no code before the owner'"'"'s OK'
+check "the kit's own skills are still its two" test "$(ls "$KIT/.claude/skills" | tr '\n' ' ')" = "add-project-type claude-code-upgrade-check "
+check "the template no longer has the old name" no_old_name "$KIT/template" --exclude-dir=sync-from-kit
+check "but for the sync skill, which says what replaced it" test "$(grep -rIcE 'story-first($|[^-])' "$KIT/template/common/.claude/skills/sync-from-kit/SKILL.md")" -eq 1
+
+scenario "The README and the design document say so"
+for f in "$KIT/README.md" "$KIT/docs/design.md"; do
+  n=$(basename "$f")
+  check "$n names /story-first-request" has "$f" '`/story-first-request`'
+  check "$n: the way every request runs in a new project" says "$f" 'Every request in a new project runs through the `/story-first-request` skill'
+  check "$n no longer lists /story-first ($(grep -nE 'story-first($|[^-])' "$f" | head -n 2))" bash -c "! grep -qE 'story-first(\$|[^-])' '$f'"
+  check "$n: beside the owner's account skill of the same name" says "$f" 'a skill of the same name on the owner'"'"'s claude.ai account'
+  check "$n: in a project the short name is the project's own" says "$f" "the short name is the project's own"
+  check "$n: and the account's stands aside" says "$f" "the account's stands aside for it"
+done
+check "the built design document says it" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'story-first-request'
+check "the README's table of the template lists the skill" grep -qF '| `.claude/skills/story-first-request/` |' "$KIT/README.md"
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
