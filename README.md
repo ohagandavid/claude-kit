@@ -26,7 +26,7 @@ unit tests and design doc all pass, so the pipeline is proven before the first r
 replace it story first.
 
 `./test-kit.sh` tests the kit itself, with a stand-in for Claude Code, so nothing costs (a
-few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once and has each type's Playwright MCP server open a page, `--live` also runs two real Claude Code sessions on Haiku, 15 to 20 cents, to check where a subagent's worktree starts, what the hooks are sent, and that a request is met with the `/story-first-request` skill).
+few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once and has each type's Playwright MCP server open a page, `--live` also runs two real Claude Code sessions on Haiku, 40 to 50 cents, to check where a subagent's worktree starts, what the hooks are sent, and that a request is met with the `/story-first-request` skill).
 GitHub runs `./test-kit.sh` on every push and every pull request
 (`.github/workflows/test-kit.yml`: Ubuntu, Java 21, the Gradle runs included, read-only and
 with no secrets): a failing test fails the check, and the run's summary lists each `FAIL`
@@ -67,6 +67,16 @@ under `.claude/`, or `.mcp.json`, so the planner gives those files a task of the
 worktree, branch and claim, and `review-swarm.sh` reviews and merges it with the rest, sending
 a rejection back to the session rather than to a worker. Workers keep their last report to 600
 characters; a longer one is cut after a whole line on its issue, with a note saying where the rest is.
+
+**A fallback model.** Claude Code's own fallback (`fallbackModel` in a project's
+`.claude/settings.json`: opus, then sonnet) takes over when a model is busy or unavailable,
+but not when your usage limit for it is used up: then a subagent just stops with "You've hit
+your Fable limit · resets 3am". So the kit goes one model down itself, fable → opus → sonnet →
+haiku (`FALLBACK_MODELS` in `.claude/orchestra.env`): the orchestra has the main session start
+the stopped subagent again on the next model, and `swarm.sh` and `review-swarm.sh` run a worker,
+a review or a rework again the same way, each saying which model did the work. When every
+model on the way is at its limit, nothing counts as failed or rejected: the branch and its
+worktree wait, and the same command run once the limit resets picks them up.
 
 Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Write before it happens: an implementer or designer claims its task (`.claude/own-task.sh <plan> <task-id>`, or `--files a,b`) and may then edit only that task's files, never the contract; the planner keeps to `docs/plans/`, the story-writer to `tests/stories/`, the doc-writer to `docs/`; swarm workers are claimed by `swarm.sh`; the main session is free unless it claims a task.
 
@@ -162,7 +172,7 @@ owner pushes themselves. Both force-pushes are denied everywhere.
 - **Java compile check** (java). After each save of a `.java` file, `java-compile.sh` runs Gradle's incremental compile, offline, and sends back the file, the line and the compiler's message, three errors at most. It takes a second or two, and says nothing when it can't run.
 - **`hook-auditor`** (the kit only, `.claude/agents/`). An Opus subagent that tries inputs against a hook in a scratch project and reports each way round as a row for `test-kit.sh`. Run it whenever a hook changes.
 - **`/sync-from-kit <kit>`** (every project; only the owner starts it). Makes a fresh project of the same type and name from the kit as it is now, compares, and lists what the project lacks, what differs, what is the project's own and what the kit has dropped or renamed since (an old skill or hook, to be removed so it does not linger beside its replacement); nothing is merged or removed before the owner's OK. `init.sh` writes `.claude/kit.json` (type, name, slug, the kit's commit) so a project knows what it was made from.
-- **`/claude-code-upgrade-check`** (the kit only). Compares `claude --version` with `docs/claude-code-version.txt`, the version `./test-kit.sh --live` last passed on (the live run writes it), asks before spending 15 to 20 cents on a new live run, and reports a newer Playwright MCP or Context7 version without changing a pin.
+- **`/claude-code-upgrade-check`** (the kit only). Compares `claude --version` with `docs/claude-code-version.txt`, the version `./test-kit.sh --live` last passed on (the live run writes it), asks before spending 40 to 50 cents on a new live run, and reports a newer Playwright MCP or Context7 version without changing a pin.
 - **Context7** (java). `.mcp.json` also starts the Context7 documentation server (`@upstash/context7-mcp`, pinned), so agents look up Playwright for Java and Cucumber-JVM instead of guessing. A lookup sends the library's name and the question to Context7's service, nothing of the project's code; take `context7` out of `enabledMcpjsonServers` to switch it off.
 
 ## The code has a plan

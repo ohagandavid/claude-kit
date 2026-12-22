@@ -9,7 +9,7 @@
 #                             run two Java worktrees' Docker tests at once from an empty Gradle
 #                             cache, and have each type's Playwright MCP server open a page
 #                             (fetching its browser, about 170 MB, if this machine lacks it)
-#   ./test-kit.sh --live      also run two real Claude Code sessions (Haiku, 15 to 20 cents) in
+#   ./test-kit.sh --live      also run two real Claude Code sessions (Haiku, 40 to 50 cents) in
 #                             scratch projects, to check what only the real thing can show:
 #                             where a subagent's worktree starts, what the hooks are sent,
 #                             that an agent can load one of Docker's skills (on a machine with them),
@@ -138,6 +138,15 @@ while [ $# -gt 0 ]; do
 done
 id=$(sed -nE 's/.*\(id ([^)]+)\).*/\1/p; s/.*task "([^"]+)" of the plan.*/\1/p' <<< "$prompt" | head -n1)
 printf '%s\n' "$(date +%s.%N) $model ${schema:+review} ${id:-?} $PWD $(printf '%s ' "${args[@]}" | tr '\n' ' ')" >> "$FAKE/log"
+# A model whose usage limit is used up: $FAKE/limit-<fable|opus|sonnet|haiku> holds when it
+# resets. Claude Code refuses at once, with what it prints for a used-up limit.
+fam=${model#claude-}; fam=${fam%%-*}
+if [ -f "$FAKE/limit-$fam" ]; then
+  [ -n "$schema" ] && cat > /dev/null
+  jq -nc --arg r "You've hit your ${fam^} limit · resets $(cat "$FAKE/limit-$fam") (America/Denver). Switch to another model to continue." \
+    '{type:"result",subtype:"success",is_error:true,api_error_status:429,api_error_type:"rate_limit_error",result:$r,num_turns:1,total_cost_usd:0}'
+  exit 1
+fi
 reply() { jq -nc --arg r "$1" --argjson s "${2:-null}" '{type:"result",subtype:"success",is_error:false,result:$r,structured_output:$s,num_turns:3,total_cost_usd:0.0125}'; }
 if [ -n "$schema" ]; then
   cat > /dev/null
@@ -490,7 +499,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -1224,7 +1233,7 @@ EOF
   echo "live: one real Claude Code session on Haiku (a minute or two)..."
   # The scratch folder was never trusted, so the project's own allow rules don't apply to a
   # headless run: the few commands the two subagents need are allowed here instead.
-  (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim.' \
+  (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim. If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says, and say which model it ran on.' \
     --model haiku --max-turns 14 --output-format json \
     --allowedTools "Agent,Skill,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/result.json" 2> "$L/err.txt")
   G=$L/probe.log; touch "$G"
@@ -1267,6 +1276,9 @@ EOF
     echo "skip: live: this machine has no docker-skills plugin (claude plugin list), so no agent was asked to load a Docker skill. Get it with: claude plugin marketplace add docker/skills && claude plugin install docker-skills@docker"
   fi
   echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
+  # tests/stories/model-fallback.feature: a subagent that a usage limit stopped was started
+  # again one model down, so the models that ran say whether that happened.
+  echo "live: the models that ran: $(jq -r '.modelUsage // {} | keys | join(", ")' "$L/result.json" 2>/dev/null)."
 
   # A second, short session (tests/stories/story-first-request.feature): a fresh project on a
   # clean main, and nothing but a request, as the owner would type it. What matters is what it
@@ -2718,10 +2730,10 @@ scenario "Live, a request is met with the skill"
 check "the live check gives a real session the request" grep -qF "'Add a Reset button that sets the count back to nothing'" "$KIT/test-kit.sh"
 check "on Haiku, with tools to look and to load a skill, none to change a file" grep -qF -- '--model haiku --max-turns 4 --output-format json --allowedTools "Skill,Read,Glob,Grep"' "$KIT/test-kit.sh"
 check "the script's head says what it shows" grep -qE '^#  .*that a request is met with the story-first-request skill' "$KIT/test-kit.sh"
-check "the script's head gives the cost" grep -qF 'two real Claude Code sessions (Haiku, 15 to 20 cents)' "$KIT/test-kit.sh"
-check "kit CLAUDE.md gives the cost" says "$KIT/CLAUDE.md" 'on Haiku, 15 to 20 cents'
-check "the upgrade check asks before spending it" says "$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md" 'costs 15 to 20 cents'
-check "nobody still says 10 to 15" bash -c "! grep -n '10 to 15 cents' '$KIT/CLAUDE.md' '$KIT/README.md' '$KIT/docs/design.md' '$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md'"
+check "the script's head gives the cost" grep -qF 'two real Claude Code sessions (Haiku, 40 to 50 cents)' "$KIT/test-kit.sh"
+check "kit CLAUDE.md gives the cost" says "$KIT/CLAUDE.md" 'on Haiku, 40 to 50 cents'
+check "the upgrade check asks before spending it" says "$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md" 'costs 40 to 50 cents'
+check "nobody still says 10 to 15, or 15 to 20" bash -c "! grep -nE '(10 to 15|15 to 20) cents' '$KIT/CLAUDE.md' '$KIT/README.md' '$KIT/docs/design.md' '$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md'"
 
 scenario "Work on the kit follows the same loop under the same name"
 KC=$KIT/CLAUDE.md
@@ -2857,6 +2869,121 @@ check "all of it is in tests/out/swarm/long.json" test "$(jq -r .result "$D/test
 kept=$(comment_on 23 | sed -n 's/^> DONE /DONE /p')
 check "one long line is cut after a word, within 600 characters" bash -c "test \$(jq -Rr length <<< \"\$1\") -le 600 && [[ \$1 == *wörd ]]" _ "$kept"
 check "and says so too" contains "$(comment_on 23)" '> (cut at 600 characters: all of it is in tests/out/swarm/line.json)'
+
+# ---------- A fallback model (tests/stories/model-fallback.feature) ----------
+# A published plan with one task, "board". $FAKE/limit-<family> makes the stand-in claude answer
+# as Claude Code does for a used-up usage limit (it resets at the time the file holds).
+plan_fb='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"issues":{"repo":"david/shop","tracking":9},"tasks":[
+ {"id":"board","title":"Board","owns":["js/board.js"],"reads":[],"after":[],"prompt":"Write js/board.js","issue":8}]}'
+runs_of() { grep -E "^[^ ]+ [^ ]+ $1 board " "$FAKE/log" | awk '{ print $2 }' | paste -sd' ' -; } # models, in order: runs_of "" (workers) or runs_of review
+limit() { for f in "$@"; do echo 3am > "$FAKE/limit-$f"; done; }
+unlimit() { rm -f "$FAKE"/limit-*; }
+LIMIT_MSG() { echo "You've hit your $1 limit · resets 3am (America/Denver). Switch to another model to continue."; }
+FB_JS=$TMP/fb-js FB_JAVA=$TMP/fb-java
+init --type js "$FB_JS" "Fb Js" >/dev/null 2>&1; init --type java "$FB_JAVA" "Fb Java" >/dev/null 2>&1
+O=$FB_JS/.claude/orchestra.md
+
+scenario "New projects fall back by themselves when a model is busy"
+for t in js java; do
+  S=$TMP/fb-$t/.claude/settings.json
+  check "$t: valid JSON" jq -e . "$S"
+  check "$t: Claude Code's fallback chain is opus, then sonnet" jq -e '.fallbackModel == ["opus", "sonnet"]' "$S"
+done
+check "the orchestra says what that chain covers" says "$O" 'Claude Code'"'"'s own fallback (`fallbackModel` in `.claude/settings.json`: opus, then sonnet) takes over by itself when a model is busy or unavailable'
+check "and what it doesn't" says "$O" 'but not when a limit is used up'
+
+scenario "The session starts a subagent again on the next model down"
+check "the orchestra's rule for a subagent a usage limit stopped" says "$O" '**When a usage limit stops a subagent**'
+check "the message it ends with" says "$O" 'You'"'"'ve hit your Fable limit · resets 3am'
+check "start it again with the Agent tool's model one step down" says "$O" 'start it again with the Agent tool'"'"'s `model` one step down: fable → opus → sonnet → haiku'
+check "tell the owner which model did the job, and when the limit resets" says "$O" 'Tell the owner which model did the job and when the limit resets.'
+check "further down when that one is at its limit too" says "$O" 'If that model is at its limit too, go one further down'
+check "past haiku, stop and say when to try again" says "$O" 'when haiku'"'"'s is used up as well, stop and tell the owner when to try again'
+ladder=$(flat "$O" | grep -oE 'one step down: [a-z]+( → [a-z]+)+' | head -n1 | sed 's/^one step down: //; s/ → / /g')
+lib=$(cd "$FB_JS" && env -u FALLBACK_MODELS bash -c 'HERE=$PWD; . .claude/swarm-lib.sh; echo "$FALLBACK_MODELS"')
+check "the scripts step down the same list ($lib)" test "$lib" = "$ladder"
+check "the orchestra names the setting" says "$O" '`FALLBACK_MODELS="fable opus sonnet haiku"` (one step down when a usage limit stops a run)'
+for f in "$FB_JS"/.claude/agents/*.md; do
+  m=$(field "$f" model); fam=${m#claude-}; fam=${fam%%-*}
+  check "$(basename "$f" .md)'s model ($m) is on the way down" grep -qw "$fam" <<< "$lib"
+done
+
+scenario "swarm.sh runs a worker again on the next model down"
+D=$(PTYPE=js newproj fbswarm <<< "$plan_fb"); ghreset; limit sonnet
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "exits 0 ($out)" test $rc -eq 0
+check "the worker ran on the implementer's model, then on haiku ($(runs_of ""))" test "$(runs_of "")" = "claude-sonnet-5-5 haiku"
+check "haiku did the work" grep -qx 'hello from board (haiku)' "$D-swarm-board/js/board.js"
+check "the script says why" grep -qxF "board: claude-sonnet-5-5 is at its usage limit ($(LIMIT_MSG Sonnet)); running it again on haiku" <<< "$out"
+check "and which model did the work" grep -qE '^done +board +\(\$0\.0125\)  on haiku: claude-sonnet-5-5 is at its usage limit$' <<< "$out"
+check "the issue's comment names the model that did the work" contains "$(comment_on 8)" 'Worker on `swarm/board`: **done** ($0.0125), on haiku: claude-sonnet-5-5 is at its usage limit.'
+check "the model is noted beside the result" test "$(cat "$D/tests/out/swarm/board.model")" = haiku
+D=$(PTYPE=js newproj fbrace <<< "$plan_fb"); limit sonnet
+out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json board 2>&1)
+check "a race's worker steps down too" grep -qE "^[^ ]+ haiku  board $D-swarm-board-claude-sonnet-5-5 " "$FAKE/log"
+check "the other racer runs on its own model" grep -qE "^[^ ]+ claude-opus-5-5  board $D-swarm-board-claude-opus-5-5 " "$FAKE/log"
+D=$(PTYPE=js newproj fbrework <<< "$plan_fb")
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+echo reject-once > "$FAKE/review-board"; limit sonnet
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "a rework steps down too" grep -qE "^[^ ]+ haiku  board $D-swarm-board .*rejected at review" "$FAKE/log"
+check "and the rework merges" grep -qxF "Swarm merge: board" <<< "$(git -C "$D" log --format=%s)"
+
+scenario "review-swarm.sh reviews on the next model down"
+D=$(PTYPE=js newproj fbreview <<< "$plan_fb")
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+limit fable
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "the review ran on the reviewer's model, then on opus ($(runs_of review))" test "$(runs_of review)" = "claude-fable-5-2 opus"
+check "the script says why" grep -qxF "board: claude-fable-5-2 is at its usage limit ($(LIMIT_MSG Fable)); running it again on opus" <<< "$out"
+check "opus's verdict counts: it merged ($out)" grep -qxF "Swarm merge: board" <<< "$(git -C "$D" log --format=%s)"
+
+scenario "A used-up limit is never a rejection"
+# A worker: every model on the way down at its limit
+D=$(PTYPE=js newproj fblimited <<< "$plan_fb"); ghreset; limit sonnet haiku
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "swarm.sh exits 0 ($rc)" test $rc -eq 0
+check "the worker tried each model on the way down ($(runs_of ""))" test "$(runs_of "")" = "claude-sonnet-5-5 haiku"
+check "it is not counted as failed: limited" grep -qE '^limited +board +\(\$0\.0000\)  every model from claude-sonnet-5-5 down is at its usage limit' <<< "$out"
+check "with Claude Code's message, and when the limit resets" grep -qF "$(LIMIT_MSG Haiku)" <<< "$(grep -E '^limited +board' <<< "$out")"
+check "and to run it again then" grep -qF "Run ./swarm.sh docs/plans/feature.json board again once the limit resets: its branch swarm/board and worktree wait for it." <<< "$out"
+check "the branch and its worktree stay" bash -c "git -C '$D' show-ref -q refs/heads/swarm/board && test -d '$D-swarm-board'"
+check "the issue hears limited, not failed" contains "$(comment_on 8)" 'Worker on `swarm/board`: **limited** ($0.0000), every model from claude-sonnet-5-5 down is at its usage limit'
+check "nothing for review-swarm.sh to rework" bash -c "! grep -q 'rework' <<< \"\$1\"" _ "$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)"
+unlimit
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1)
+check "run again once it resets, it starts the worker again" grep -qxF "board: its last worker was stopped by a usage limit; starting it again" <<< "$out"
+check "in the same worktree, and it finishes" grep -qE '^done +board ' <<< "$out"
+# The reviewer: every model on the way down at its limit
+D=$(PTYPE=js newproj fbnoreview <<< "$plan_fb")
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+ghreset; : > "$FAKE/log"; limit fable opus sonnet haiku
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "the review tried each model on the way down ($(runs_of review))" test "$(runs_of review)" = "claude-fable-5-2 opus sonnet haiku"
+check "not rejected" bash -c "! grep -q 'rejected' <<< \"\$1\" && ! grep -q 'rejected' '$GHLOG'" _ "$out"
+check "no worker reworks it" test -z "$(runs_of "")"
+check "it says so, with when the limit resets, and to run it again then" grep -qF "waiting: board was not reviewed: every model from claude-fable-5-2 down is at its usage limit ($(LIMIT_MSG Haiku)). Run ./review-swarm.sh docs/plans/feature.json board again once the limit resets; swarm/board stays in $D-swarm-board." <<< "$out"
+check "the branch and its worktree stay" bash -c "git -C '$D' show-ref -q refs/heads/swarm/board && test -d '$D-swarm-board'"
+check "nothing merged" bash -c "! git -C '$D' log --format=%s | grep -q 'Swarm merge: board'"
+unlimit
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "run again once it resets, it reviews and merges" grep -qxF "Swarm merge: board" <<< "$(git -C "$D" log --format=%s)"
+# A rework that every model's limit stops: the rejection stands, and the branch waits
+D=$(PTYPE=js newproj fbnorework <<< "$plan_fb")
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+echo reject-once > "$FAKE/review-board"; limit sonnet haiku
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "a rework every limit stops says so" grep -qF "waiting: board's rework never ran: every model from claude-sonnet-5-5 down is at its usage limit" <<< "$out"
+check "and the branch waits, not left for the owner" bash -c "test -d '$D-swarm-board' && ! grep -q 'left for the owner' <<< \"\$1\"" _ "$out"
+
+scenario "The live check carries on past a used-up limit"
+# the live session's own command line, and its own echo (not these checks' quotes of them)
+live_cmd=$(grep -E '^ +\(cd "\$P" && PROBE_DIR=\$L timeout 600 ' "$KIT/test-kit.sh")
+check "its session starts a stopped subagent again one model down, as the orchestra says" grep -qF 'If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says' <<< "$live_cmd"
+check "and test-kit names the models that ran" grep -qE '^ +echo "live: the models that ran: ' "$KIT/test-kit.sh"
+check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'one model down'
+check "the README says so" says "$KIT/README.md" 'one model down'
+unlimit
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

@@ -8,10 +8,14 @@
 # A task that owns files Claude Code won't let a headless worker write (anything under
 # .claude/, and .mcp.json) gets no worker: the main session does it, after --session makes
 # its worktree, branch and claim.
+# A worker that a used-up usage limit stops runs again on the next model down FALLBACK_MODELS;
+# when the limit stops every model on the way, its branch and worktree wait for the limit to
+# reset, and running swarm.sh again then starts it again.
 # Then run ./review-swarm.sh with the same plan; run swarm.sh again for the tasks that waited.
 # Settings: .claude/orchestra.env (TEST_CMD, QUICK_TEST_CMD, WORKER_BASH), and the
 # environment: WORKER_MODEL (the implementer agent's model), MAX_PARALLEL (3), MAX_TURNS (15),
-# BEST_OF_MODELS (the implementer's model and the planner's), CLAUDE (claude).
+# BEST_OF_MODELS (the implementer's model and the planner's), FALLBACK_MODELS (fable opus
+# sonnet haiku), CLAUDE (claude).
 set -eu
 HERE=$(git rev-parse --show-toplevel)
 cd "$HERE"
@@ -82,7 +86,11 @@ else
     plan_has "$id" || die "No task \"$id\" in $PLAN."
     if task_merged "$id"; then continue; fi
     if git show-ref --verify --quiet "refs/heads/swarm/$id"; then
-      echo "$id: already has branch swarm/$id; review it with ./review-swarm.sh"; continue
+      # Its worker was stopped by a usage limit on every model, before any commit: start it again.
+      if [ "$(git rev-list --count "$BASE..swarm/$id")" -gt 0 ] || ! limit_hit "$OUT/$id.json" >/dev/null; then
+        echo "$id: already has branch swarm/$id; review it with ./review-swarm.sh"; continue
+      fi
+      echo "$id: its last worker was stopped by a usage limit; starting it again"
     fi
     blocked=
     for dep in $(plan_task "$id" '.after // [] | .[]'); do task_merged "$dep" || blocked+=" $dep"; done
@@ -95,14 +103,20 @@ fi
 [ ${#jobs_[@]} -gt 0 ] || { echo "No task is ready to start."; exit 0; }
 
 mkdir -p "$OUT"
-# Each job: make the worktree, run the worker there, note its result in $OUT/<name>.json.
+# Each job: make the worktree (or take the one a usage limit left), run the worker there, one
+# model down at a time while a usage limit stops it, and note its result in $OUT/<name>.json.
 run_job() {
   local id=$1 model=$2 name=$3 wt
   wt=$(worktree_for "$name")
-  git worktree add -q -b "swarm/$name" "$wt" "$BASE"
+  if ! git show-ref --verify --quiet "refs/heads/swarm/$name"; then
+    git worktree add -q -b "swarm/$name" "$wt" "$BASE"
+  elif [ ! -d "$wt" ]; then
+    git worktree add -q "$wt" "swarm/$name"
+  fi
   claim_task "$wt" "$id"
   post_issue "$id" "Started: a $model worker on branch \`swarm/$name\` (local worktree, not pushed)."
-  ( cd "$wt" && run_worker "$model" "$(task_prompt "$id")" ) > "$OUT/$name.json" 2> "$OUT/$name.err" || true
+  rm -f "$OUT/$name.err"
+  ( cd "$wt" && run_down "$OUT/$name" "$name" "$model" run_worker "$(task_prompt "$id")" ) || true
 }
 
 pids=() names=() taskof=()
@@ -122,8 +136,16 @@ for i in "${!names[@]}"; do
   status=$(worker_status "$name" "$BASE")
   cost=$(jq -r '.total_cost_usd // 0' "$OUT/$name.json" 2>/dev/null || echo 0)
   total=$(awk -v a="$total" -v b="$cost" 'BEGIN { printf "%.4f", a + b }')
-  printf '%-8s %s  ($%.4f)\n' "$status" "$name" "$cost"
+  note=$(limits_note "$OUT/$name")
+  printf '%-8s %s  ($%.4f)%s\n' "$status" "$name" "$cost" "${note:+  $note}"
+  again=
+  if [ "$status" = limited ] && [ "$name" = "${taskof[$i]}" ]; then
+    again="Run ./swarm.sh $PLAN $name again once the limit resets: its branch swarm/$name and worktree wait for it."
+  elif [ "$status" = limited ]; then
+    again="This racer never ran; review-swarm.sh reviews the others. Its branch swarm/$name and worktree are kept."
+  fi
+  [ -z "$again" ] || echo "         $again"
   words=$(worker_report "$OUT/$name.json" "$name" || true)
-  post_issue "${taskof[$i]}" "$(printf 'Worker on `swarm/%s`: **%s** ($%.4f).\n\n%s' "$name" "$status" "$cost" "${words:+> ${words//$'\n'/$'\n'> }}")"
+  post_issue "${taskof[$i]}" "$(printf 'Worker on `swarm/%s`: **%s** ($%.4f)%s.%s\n\n%s' "$name" "$status" "$cost" "${note:+, $note}" "${again:+ $again}" "${words:+> ${words//$'\n'/$'\n'> }}")"
 done
 echo "total cost: \$$total. Next: ./review-swarm.sh $PLAN"
