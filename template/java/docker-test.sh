@@ -32,6 +32,8 @@ TTY=; [ -t 1 ] && TTY=-t
 # lock from one process to the next by a message on the loopback network. Containers with
 # networks of their own can't hear each other, and the second run stops after a minute with
 # "Timeout waiting to lock journal cache".
+# --ipc=host: Chromium keeps its pages in shared memory, and the share a container gets of
+# its own (64 MB) is too small for it; pages crash. Playwright's guide asks for the host's.
 exec docker run --rm --init $TTY --ipc=host --network=host --user "$(id -u):$(id -g)" \
   -e HOME=/tmp -e GRADLE_USER_HOME=/gradle -e GRADLE_OPTS=-Dorg.gradle.daemon=false \
   -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \

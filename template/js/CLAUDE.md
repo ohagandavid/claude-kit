@@ -43,13 +43,19 @@ the same kind of result. The main session conducts it with a team of subagents
 
 ## 0. The request workflow
 
+**Every request runs through the `/story-first-request` skill.** The main session loads it
+before anything else, for every feature, change or fix, however small, and keeps to it until
+the request is merged. The skill and this section are one loop: the skill conducts it (the
+order, and the stops for the owner), and the steps below have this project type's commands.
+A subagent or a swarm worker with one task of a plan carries on with that task.
+
 1. **Branch.** Every request gets its own branch from `main` (and, locally, its own
    worktree; see section 1). Name it after the request: `git worktree add
    ../__project__-<task> -b <task> main`.
 2. **Story first.** Before any code, write the request as a Gherkin story in
    `tests/stories/<task>.feature` (or a screen in `tests/stories/screens.feature`), in the
    words a user would use. Show it to the owner and **wait for their OK**. Commit it on
-   the branch as "Story: <name> (awaiting approval)". The `/story-first` skill does this.
+   the branch as "Story: <name> (awaiting approval)". This is the first half of `/story-first-request`.
 3. **Implement** until the story and everything else passes: `./docker-test.sh --story
    <regex>` while working, `./docker-test.sh --quick` after each change. Write the unit
    tests with the code ("Unit tests", below): a change without them is not done.
@@ -60,7 +66,7 @@ the same kind of result. The main session conducts it with a team of subagents
 7. **Publish an artifact** of the app in claude.ai for the owner to try (leave out the
    files listed in section 5).
 8. **Push only after the owner says so.** Pushing `main` may deploy (GitHub Pages).
-   The `/ship-it` skill does steps 4 to 7.
+   The `/ship-it` skill, the finish of `/story-first-request`, does steps 4 to 7.
 
 Who does each step: `story-writer` (2), `planner`, then `unit-tester` and `implementer`,
 `designer`, or the swarm scripts (3), `test-runner` (3, 4, 6), `screen-describer` for changed
@@ -129,6 +135,33 @@ the orchestra's table (section 7), which `.claude/check-agents.sh` holds to the 
 - If a tool is missing from the container, add it to `.devcontainer/Dockerfile`, and an
   npm package to `package.json` with `package-lock.json` (the image tag follows those
   files' hash, so it rebuilds automatically).
+- **Docker work is done with Docker's own skills** (the plugin `docker-skills`, from
+  github.com/docker/skills, which `.claude/settings.json` asks for). Load the skill with the
+  Skill tool before the work, not after:
+
+  | Docker work | Skill to load first |
+  | --- | --- |
+  | Changing the test image (`.devcontainer/Dockerfile`, `.dockerignore`) or how `docker-test.sh` runs it | `docker-build-strategies` |
+  | Putting something new into Docker: a first Dockerfile, a database, another service | `docker-project-foundations` |
+  | Writing or changing a `compose.yaml` | `docker-compose-patterns` |
+  | Any Docker command that deletes, kills or resets | `docker-destructive-guardrails` |
+
+  A plain test run (`./docker-test.sh`) needs no skill. Where a Docker file differs from a
+  skill's rule on purpose, a comment beside the line says why: keep the comment, or change
+  the line and the comment together.
+- **No `docker-skills` skill in your list?** Tell the owner the skills are missing, with the
+  two commands that fetch them, once per machine: `claude plugin marketplace add
+  docker/skills`, then `claude plugin install docker-skills@docker`. (An owner who has turned
+  the plugin on in claude.ai has it already, in cloud sessions and in the terminal, and needs
+  neither.) Installing is the owner's step: don't run them yourself. Then go on with care,
+  and never say a skill was used when it was not.
+- **A Docker command that deletes asks the owner first.** The settings make Claude Code ask,
+  in every permission mode, before `docker system prune` and every other `prune`, `docker
+  rm`, `rmi`, `kill`, `image rm`, `container rm`, `volume rm`, `network rm`, `buildx rm`,
+  `context rm`, and `docker compose down` and `rm`. Before you ask, say exactly what will be
+  lost, as the `docker-destructive-guardrails` skill has it. Never clean Docker up to make a
+  test run start: `./docker-test.sh` removes its own container when the run ends, and
+  nothing else of Docker's is yours to remove.
 
 ## 3. Commit on the branch; ask before anything leaves the machine
 

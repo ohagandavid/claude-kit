@@ -8,15 +8,17 @@ into a new project, so these rules and `.claude/` here never reach one.
   Placeholders `__PROJECT__`, `__project__`, `__package__`, `__pkgpath__` are filled by
   `init.sh`. Files only the kit needs (this file, `test-kit.sh`, `docs/`, `tests/stories/`)
   stay outside it.
-- **Story first**, as in the projects: a branch (and a worktree beside this checkout) per
-  request, `tests/stories/<task>.feature` committed alone as `Story: <name> (awaiting
-  approval)`, and no code before the owner's OK.
+- **Story first**: a request on the kit is the story-first-request loop, as in the projects
+  (`template/common/.claude/skills/story-first-request/SKILL.md`): a branch (and a worktree
+  beside this checkout) per request, `tests/stories/<task>.feature` committed alone as
+  `Story: <name> (awaiting approval)`, and no code before the owner's OK. What differs here:
+  `./test-kit.sh` for the tests, `docs/make-kit-doc.sh` for the document, and no artifact.
 - **`./test-kit.sh` must exit 0** before anything is handed back (`--no-gradle` while
   working, a few seconds; the full run, with a few real Gradle runs, before the merge;
-  `--full` also builds a project of each type in Docker; `--live` also runs one real Claude
-  Code session on Haiku, 10 to 15 cents, for what only the real thing shows: run it when a
-  change touches hooks, settings or agents). Every story's scenarios get
-  checks in `test-kit.sh`, under the scenario's own name.
+  `--full` also builds a project of each type in Docker; `--live` also runs two real Claude
+  Code sessions on Haiku, 15 to 20 cents, for what only the real thing shows: run it when a
+  change touches hooks, settings, agents or the request loop's skills). Every story's
+  scenarios get checks in `test-kit.sh`, under the scenario's own name.
 - **GitHub runs `./test-kit.sh` on every push and pull request** (`.github/workflows/test-kit.yml`,
   read-only, no secrets, never `--full` or `--live`). After the owner pushes, look at the run
   (`gh run list`, and `gh run view <id> --log-failed` when it failed) and tell them how it went.
@@ -28,6 +30,11 @@ into a new project, so these rules and `.claude/` here never reach one.
 - **When a hook changes** (any file in `template/**/hooks/`), run the `hook-auditor` subagent
   on it before the merge; each way round it finds is fixed, with its row added to
   `test-kit.sh`, or listed for the owner with the reason it stays.
+- **Docker files with Docker's skills**: a Docker file under `template/` (a Dockerfile,
+  `.dockerignore`, a `compose.yaml`, a type's `docker-test.sh`) is changed with the
+  `docker-build-strategies` skill loaded (the `docker-skills` plugin, from
+  github.com/docker/skills, which new projects ask for too); a comment beside the line says why
+  wherever it differs from a rule on purpose, and `./test-kit.sh --full` proves the change.
 - **When Claude Code has moved on**: the `/claude-code-upgrade-check` skill compares its
   version with `docs/claude-code-version.txt` (the version the live check last passed on)
   and, with the owner's OK, runs the live check again.

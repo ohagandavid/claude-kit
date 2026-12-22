@@ -24,13 +24,19 @@ new type is, how it is tested, and what its placeholder app does. After the owne
    every hook (`own-files.sh`, `own-commit.sh` and `agent-bash.sh` on Bash, `commit-first.sh`
    on Stop and SubagentStop, `status.sh` on SessionStart), `"worktree": {"baseRef": "head"}`
    (without it a subagent's worktree starts from the remote's main and lacks the plan), and
-   `enabledMcpjsonServers` if it has `.mcp.json`.
+   `enabledMcpjsonServers` if it has `.mcp.json`. Keep Docker's skills too: the
+   marketplace `docker` under `extraKnownMarketplaces`, `docker-skills@docker` under
+   `enabledPlugins`, and the Docker commands in the ask list.
    A type-only hook goes in `template/<type>/.claude/hooks/`, like js's `js-syntax.sh` and
    java's `java-compile.sh`: give the type a check that runs as each file is saved.
 5. **`.claude/orchestra.env`**: `TEST_CMD` (the full run before each swarm merge),
    `QUICK_TEST_CMD`, `WORKER_BASH` (only the test commands a headless worker needs).
 6. **`docker-test.sh`** and a **placeholder app** whose tests, stories and design doc pass,
-   so the pipeline is proven before the first real request. **Unit tests and coverage**, as
+   so the pipeline is proven before the first real request. Write the type's Docker files (a
+   Dockerfile, `.dockerignore`, `docker-test.sh`) with Docker's skills loaded:
+   `docker-project-foundations` first, then `docker-build-strategies`; where a file differs
+   from a rule on purpose, a comment says why. Its `CLAUDE.md` section on testing gets the
+   table of which skill goes with which Docker work, and its `NEXT` the two install commands. **Unit tests and coverage**, as
    in js and java (`tests/stories/unit-tests.feature`): the type's own unit test runner, a
    coverage tool whose measure a full run holds at 100% (failing below it and naming what
    never ran, never held on a narrowed run), a placeholder app that starts at 100%, a

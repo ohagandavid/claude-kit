@@ -144,7 +144,8 @@ run_worker() {
   rules=$(awk 'f > 1; /^---$/ { f++ }' "$HERE/.claude/agents/implementer.md" 2>/dev/null)
   # git restore, git rm and rm undo a stray change, and git merge brings in the task branch
   # after a conflict: the commit guard and review-swarm.sh ask a worker for exactly these.
-  local tools="Read,Glob,Grep,Edit,Write,Bash(git add:*),Bash(git commit:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git restore:*),Bash(git rm:*),Bash(rm:*),Bash(git merge:*)"
+  # Skill: a worker loads Docker's skills before it changes a Docker file, as an implementer does.
+  local tools="Read,Glob,Grep,Edit,Write,Skill,Bash(git add:*),Bash(git commit:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git restore:*),Bash(git rm:*),Bash(rm:*),Bash(git merge:*)"
   [ -n "$WORKER_BASH" ] && tools+=",$WORKER_BASH"
   "$CLAUDE" -p "$prompt" --model "$model" --max-turns "$MAX_TURNS" --output-format json \
     --append-system-prompt "$rules" \

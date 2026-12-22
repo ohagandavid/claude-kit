@@ -45,7 +45,7 @@ gate() {
   json=$(git diff "$BASE...swarm/$name" | (cd "$(worktree_for "$name")" && "$CLAUDE" -p \
     "Review the diff on standard input: branch swarm/$name, task \"$id\" of the plan $PLAN (spec: ${SPEC:-none}). The task: $(plan_task "$id" '.prompt'). It may change only: $(plan_task "$id" '.owns // [] | join(", ")')." \
     --model "$REVIEW_MODEL" --max-turns "$MAX_TURNS" --output-format json --json-schema "$VERDICT" \
-    --append-system-prompt "$REVIEW_RULES" --allowedTools "Read,Glob,Grep") 2>>"$OUT/$name.err") || true
+    --append-system-prompt "$REVIEW_RULES" --allowedTools "Read,Glob,Grep,Skill") 2>>"$OUT/$name.err") || true
   printf '%s\n' "$json" > "$OUT/$name.verdict.json"
   if [ "$(jq -r '(.structured_output // (.result | fromjson? ) // {}) | .approved' <<< "$json" 2>/dev/null)" = true ]; then
     jq -r '(.structured_output // (.result | fromjson?)).reason' <<< "$json" > "$OUT/$name.approved"

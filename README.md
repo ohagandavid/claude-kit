@@ -26,7 +26,7 @@ unit tests and design doc all pass, so the pipeline is proven before the first r
 replace it story first.
 
 `./test-kit.sh` tests the kit itself, with a stand-in for Claude Code, so nothing costs (a
-few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once and has each type's Playwright MCP server open a page, `--live` also runs one real Claude Code session on Haiku, 10 to 15 cents, to check where a subagent's worktree starts and what the hooks are sent).
+few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once and has each type's Playwright MCP server open a page, `--live` also runs two real Claude Code sessions on Haiku, 15 to 20 cents, to check where a subagent's worktree starts, what the hooks are sent, and that a request is met with the `/story-first-request` skill).
 GitHub runs `./test-kit.sh` on every push and every pull request
 (`.github/workflows/test-kit.yml`: Ubuntu, Java 21, the Gradle runs included, read-only and
 with no secrets): a failing test fails the check, and the run's summary lists each `FAIL`
@@ -67,7 +67,7 @@ Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Wri
 
 The reviewer, the planner and the story-writer are held to the few git commands their job needs by another hook, `agent-bash.sh` (`git diff`, `log`, `show`, `status` for the reviewer; `log`, `diff`, `status` for the planner; `status`, `log`, `add`, `commit` for the story-writer), one command per call with no pipe, redirect, `&&` or `;`. The scoped form in an agent's `tools:` (`Bash(git diff:*)`) limits nothing in Claude Code, so the hook is the limit. The settings also start a subagent's worktree from the session's own HEAD (`worktree.baseRef: "head"`): by default Claude Code starts it from the remote's main branch, where an unpushed story and plan are missing.
 
-Four more hooks back it up. `own-commit.sh` checks every changed file in the worktree by the same rules when a `git commit` runs, so a file changed by a shell command (`sed -i`, `>`, a script), which the edit hook can't see, is caught before it reaches a branch. `commit-first.sh` sends an implementer or designer, or a swarm worker, back once to commit before it stops. `status.sh` starts every session with a few lines on where it stands (branch and worktree, the claim, a story awaiting the owner's OK, the last run's failures, plans not yet merged), and says so when `jq` is missing, because without it every hook lets everything through (`init.sh` says the same when it makes the project, and names a missing `docker` too). In a js project `js-syntax.sh` runs `node --check` on each saved `.js` file. The `test-runner` names the probable file for each failure.
+Four more hooks back it up. `own-commit.sh` checks every changed file in the worktree by the same rules when a `git commit` runs, so a file changed by a shell command (`sed -i`, `>`, a script), which the edit hook can't see, is caught before it reaches a branch. `commit-first.sh` sends an implementer or designer, or a swarm worker, back once to commit before it stops. `status.sh` starts every session with a few lines on where it stands (branch and worktree, the claim, how a request starts, a story awaiting the owner's OK, the last run's failures, plans not yet merged), and says so when `jq` is missing, because without it every hook lets everything through (`init.sh` says the same when it makes the project, and names a missing `docker` too). In a js project `js-syntax.sh` runs `node --check` on each saved `.js` file. The `test-runner` names the probable file for each failure.
 
 Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (after the owner's OK) publishes a plan's tasks as issues plus a tracking issue; the swarm scripts then comment on progress and reviews, and merge commits say `Closes #N`. Nothing pushes; without a remote or `gh` everything stays local.
 
@@ -89,21 +89,22 @@ A plan never says where things sit on the machine it was written on, because it 
 
 `template/common/` (every type): `.claude/agents/` (all but the designer), `.claude/orchestra.md`,
 `.claude/swarm-lib.sh`, `.claude/own-task.sh`, the hooks in `.claude/hooks/` (`own-files.sh`,
-`own-commit.sh`, `commit-first.sh`, `status.sh`), the `/story-first` and `/ship-it` skills,
+`own-commit.sh`, `commit-first.sh`, `status.sh`), the `/story-first-request`, `/ship-it` and
+`/sync-from-kit` skills,
 `swarm.sh`, `review-swarm.sh`, `plan-issues.sh`.
 `template/js/` (the JavaScript/HTML type, with its `TYPE` line and `NEXT` steps):
 
 | File | Job |
 | --- | --- |
 | `CLAUDE.md` | The working rules: request workflow, worktree per task, Docker tests and the cloud fallback, commit/merge/push rules, design doc, what an artifact leaves out |
-| `.claude/settings.json` | Lets Claude run the tests, node and everyday git without asking; asks before `git push`, `reset --hard`, `branch -D` and anything that throws away uncommitted work (`checkout -- <file>`, `checkout .`, `restore`, `clean`, `worktree remove --force`); blocks bare `git stash` and force-pushes; runs the hooks; enables the Playwright MCP server |
+| `.claude/settings.json` | Lets Claude run the tests, node and everyday git without asking; asks before `git push`, `reset --hard`, `branch -D` and anything that throws away uncommitted work (`checkout -- <file>`, `checkout .`, `restore`, `clean`, `worktree remove --force`) and before 18 Docker commands that delete (`docker system prune`, `rm`, `rmi`, `kill` and the like); blocks bare `git stash` and force-pushes; runs the hooks; enables the Playwright MCP server; asks for Docker's skills (the plugin `docker-skills@docker`) |
 | `.claude/hooks/js-syntax.sh` | After each Edit or Write of a `.js` file, `node --check`: a syntax slip comes back at once as a file and line |
 | `.mcp.json` | Playwright's MCP server (`@playwright/mcp@0.0.87`, headless, Chromium) for looking at the live page between test runs; its browser is fetched once per machine with `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing` (about 170 MB), which the settings allow |
 | `.claude/orchestra.env` | The test commands and the commands a headless worker may run, for the swarm scripts |
 | `.claude/agents/designer.md` | The designer subagent, which knows the screen checks |
-| `.claude/skills/story-first/` | `/story-first`: make the branch, write the story, commit it, stop for approval |
-| `.claude/skills/ship-it/` | `/ship-it`: full run, design doc, merge to main locally, publish the artifact, ask before pushing |
-| `.devcontainer/` | Debian 13 + Node + pinned Cucumber/jsdom/Playwright + Firefox and Chromium (headless shell); also opens as a VS Code dev container |
+| `.claude/skills/story-first-request/` | `/story-first-request`: the whole loop for a request, loaded before anything else: branch, story, stop for the owner's OK, then plan, unit tests, code and the finish (see "One loop, one name") |
+| `.claude/skills/ship-it/` | `/ship-it`, the finish of `/story-first-request`: full run, design doc, merge to main locally, publish the artifact, ask before pushing |
+| `.devcontainer/` | Debian 13 + Node + pinned Cucumber/jsdom/Playwright + Firefox and Chromium (headless shell), written to Docker's build skill (named stages, mounts for npm's manifests and for npm's and apt's downloads); also opens as a VS Code dev container |
 | `docker-test.sh` | Runs the tests in that image, screens in both Firefox and Chromium (`SCREEN_BROWSER=firefox` for one), network off, mounting only the current worktree (parallel worktrees can test at once); the image tag follows the Dockerfile and lockfile |
 | `run-tests.sh` | Syntax check, unit tests, stories, screens and a contact sheet, then the coverage, which fails the run below 100%; `--quick`, `--shots`, `--only`, `--story`, `--accept`, `--coverage`, `--no-coverage`, `--plan`. Quiet (failures and totals only) when Claude runs it, `--verbose` to see every check. `SCREEN_BROWSER=chromium` (or a list, `"firefox chromium"`) picks the browsers; without Playwright's Chromium it uses `CHROMIUM_PATH` or `/usr/bin/chromium` (cloud sessions, the host) |
 | `tests/vision.js` | The looks: `Then the screen shows "..."` claims checked after the run by Moondream 2 (a local vision model) through the probability of "yes", cached per picture; run on the host by `docker-test.sh`, skipped (and said so) without a model server |
@@ -129,7 +130,7 @@ designer are its own.
 | File | Job |
 | --- | --- |
 | `CLAUDE.md` | The working rules, with Gradle commands, the Java rules (page objects only the designer changes, `getByRole`/`getByLabel`/`getByTestId`, no `Thread.sleep` or XPath, users from `-DtestUser`), the review checklist (which the swarm's headless reviewer reads too) and what each agent does in a Java project |
-| `.claude/settings.json` | Allows `./gradlew`, `./docker-test.sh`, the swarm scripts and local git; asks before `reset --hard`, `branch -D` and anything that throws away uncommitted work; denies `git push`; runs the hooks; enables the Playwright MCP server |
+| `.claude/settings.json` | Allows `./gradlew`, `./docker-test.sh`, the swarm scripts and local git; asks before `reset --hard`, `branch -D`, anything that throws away uncommitted work and 18 Docker commands that delete; denies `git push`; runs the hooks; enables the Playwright MCP server; asks for Docker's skills (`docker-skills@docker`) |
 | `.claude/orchestra.env` | The swarm tests in the container: `./docker-test.sh ./gradlew clean test` for merges, `./docker-test.sh` for workers, who may run nothing on the host; its comments give the host commands for a machine without Docker |
 | `.claude/agents/designer.md` | The designer, who owns `src/test/java/<pkg>/pages/` and the markup |
 | `.mcp.json` | The Playwright MCP server (`npx @playwright/mcp@0.0.87 --headless --browser chromium`, as in js); its browser is fetched once per machine with `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing` (about 170 MB), which the settings allow |
@@ -155,8 +156,8 @@ owner pushes themselves. Both force-pushes are denied everywhere.
 - **Story lock** (every project). A story can be amended while its own commit, "Story: ... (awaiting approval)", is the branch's last. Once work is committed after it, `own-files.sh` refuses changes to it from anyone but the `story-writer`, whose commit must again say "(awaiting approval)", or a task whose plan owns the file; the commit guard holds the same for files changed by shell commands.
 - **Java compile check** (java). After each save of a `.java` file, `java-compile.sh` runs Gradle's incremental compile, offline, and sends back the file, the line and the compiler's message, three errors at most. It takes a second or two, and says nothing when it can't run.
 - **`hook-auditor`** (the kit only, `.claude/agents/`). An Opus subagent that tries inputs against a hook in a scratch project and reports each way round as a row for `test-kit.sh`. Run it whenever a hook changes.
-- **`/sync-from-kit <kit>`** (every project; only the owner starts it). Makes a fresh project of the same type and name from the kit as it is now, compares, and lists what the project lacks, what differs and what is the project's own; nothing is merged before the owner's OK. `init.sh` writes `.claude/kit.json` (type, name, slug, the kit's commit) so a project knows what it was made from.
-- **`/claude-code-upgrade-check`** (the kit only). Compares `claude --version` with `docs/claude-code-version.txt`, the version `./test-kit.sh --live` last passed on (the live run writes it), asks before spending 10 to 15 cents on a new live run, and reports a newer Playwright MCP or Context7 version without changing a pin.
+- **`/sync-from-kit <kit>`** (every project; only the owner starts it). Makes a fresh project of the same type and name from the kit as it is now, compares, and lists what the project lacks, what differs, what is the project's own and what the kit has dropped or renamed since (an old skill or hook, to be removed so it does not linger beside its replacement); nothing is merged or removed before the owner's OK. `init.sh` writes `.claude/kit.json` (type, name, slug, the kit's commit) so a project knows what it was made from.
+- **`/claude-code-upgrade-check`** (the kit only). Compares `claude --version` with `docs/claude-code-version.txt`, the version `./test-kit.sh --live` last passed on (the live run writes it), asks before spending 15 to 20 cents on a new live run, and reports a newer Playwright MCP or Context7 version without changing a pin.
 - **Context7** (java). `.mcp.json` also starts the Context7 documentation server (`@upstash/context7-mcp`, pinned), so agents look up Playwright for Java and Cucumber-JVM instead of guessing. A lookup sends the library's name and the question to Context7's service, nothing of the project's code; take `context7` out of `enabledMcpjsonServers` to switch it off.
 
 ## The code has a plan
@@ -186,6 +187,65 @@ held to the orchestra's table by `.claude/check-agents.sh`; three more agents (`
 `screen-describer`, `shipper`); the stories `two-browsers` and `docker-packages` in js
 projects; `UNIT_TESTS` passed into the js test container; and every font loaded before a
 story's first frame.
+
+## Docker work, with Docker's own skills
+
+Docker publishes skills for coding agents (github.com/docker/skills, the Claude Code plugin
+`docker-skills`). A new project asks for them: its settings name Docker's marketplace and
+turn on `docker-skills@docker`, nothing is copied in and no version is pinned. Claude Code
+does not install a project's plugin by itself, so once per machine the owner runs
+
+    claude plugin marketplace add docker/skills
+    claude plugin install docker-skills@docker
+
+(neither is needed with the plugin turned on in claude.ai: cloud and terminal sessions have
+it already). A session without the skills says so and goes on with care.
+
+`CLAUDE.md` names the skill to load before each kind of Docker work; a plain test run needs none:
+
+| Docker work | Skill |
+| --- | --- |
+| Changing the test image (a Dockerfile, `.dockerignore`) or how `docker-test.sh` runs it | `docker-build-strategies` |
+| Putting something new into Docker: a first Dockerfile, a database, another service | `docker-project-foundations` |
+| Writing or changing a `compose.yaml` | `docker-compose-patterns` |
+| Any Docker command that deletes, kills or resets | `docker-destructive-guardrails` |
+
+`planner`, `implementer` and `reviewer` have the Skill tool for it (no kit agent could load a
+skill before), and so do a headless swarm worker and its reviewer; the reviewer rejects a
+Docker change that breaks a rule of the skill unless a comment says why. Claude Code asks the
+owner before 18 Docker commands that delete, in every permission mode: `docker system prune`, `container prune`, `image prune`, `volume prune`, `network prune`, `builder prune`, `buildx prune`, `rm`, `rmi`, `image rm`, `container rm`, `volume rm`, `network rm`, `kill`, `buildx rm`, `context rm`, `compose down` and `compose rm`.
+`./docker-test.sh` still runs without a question, and the `test-runner` never cleans Docker
+up to make a run start.
+
+The js test image follows the build skill: the syntax line, two named stages, npm's manifests
+read from mounts, npm's and apt's downloads in cache mounts. Where a Docker file differs from
+a rule on purpose (no user of its own in the image, the host's network and shared memory in
+the Java run), a comment in the file says why. `docs/design.md` has the whole read.
+
+## One loop, one name: `/story-first-request`
+
+Every request in a new project runs through the `/story-first-request` skill. The main
+session loads it before anything else, for every feature, change or fix, however small. It
+is the whole loop: read, branch, the story written by the `story-writer` and committed
+alone, the stop for the owner's OK, then plan, unit tests and code as the orchestra's page
+says, and the finish, which it hands to `/ship-it`. The skill that used to start a request
+is folded into it, so there is one way in. It holds the order and the stops; the commands of
+each project type stay in `CLAUDE.md`'s request workflow, which opens by sending every
+request to the skill. The orchestra's page and `PROJECT-INSTRUCTIONS.md` do the same, and
+`status.sh` tells each new session so in one line, except in a worktree with a claimed task,
+whose job is that one task.
+
+It sits beside a skill of the same name on the owner's claude.ai account, which tells the
+same loop for any repo. Claude Code brings account skills into cloud sessions and signed-in
+terminal sessions; in a project the short name is the project's own (the account's is then
+`/anthropic-skills:story-first-request`), and the account's stands aside for it, since its
+own text says to follow a repo's skills. So a session has the loop whether or not it is
+signed in as the owner.
+
+A project made by an earlier kit gets the skill through `/sync-from-kit`, which now lists the
+old skill among what the kit has dropped. `./test-kit.sh --live` gives a real session on
+Haiku a request in a fresh project and checks that the skill is the first thing it reaches
+for, and that it tries to change no file of the app.
 
 ## Adding a project type
 

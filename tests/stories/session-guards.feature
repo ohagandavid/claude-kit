@@ -56,7 +56,7 @@ Feature: Sessions start knowing where they are, and work is committed only by it
     When a Claude session starts there
     Then it is told, in at most eight lines: the branch and worktree, the claimed task and its files,
       that the story awaits the owner's OK, the failures, and the plan's 0 of 2 tasks merged
-    And on a clean main with no claim, plan or failures it is told only the branch
+    And on a clean main with no claim, plan or failures it is told only the branch and how a request starts
 
   # ---------- Test failures ----------
   Scenario: The test-runner points at the probable file

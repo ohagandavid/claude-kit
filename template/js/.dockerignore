@@ -1,4 +1,5 @@
-# The image (.devcontainer/Dockerfile) needs only the npm manifests from the repo.
+# The image (.devcontainer/Dockerfile) needs only the npm manifests from the repo, so
+# everything else stays out of the build: the code, .git, node_modules, any .env or secret.
 *
 !package.json
 !package-lock.json
