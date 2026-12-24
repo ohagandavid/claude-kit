@@ -88,6 +88,8 @@ Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (aft
 
 A plan never says where things sit on the machine it was written on, because it is committed and may be published: `swarm.sh`, `review-swarm.sh` and `plan-issues.sh` stop on a plan that names a file by an absolute path (`/...`, `~...`, a drive letter), or whose prompts or spec name the folder the project sits in or the user's home folder, and say which path and how to write it (from the project's top folder, or `../<folder>/` for a folder beside it). Each type's `CLAUDE.md` gives the same rule for everything committed.
 
+Nor does anything the scripts post name a folder of the machine. The plan is named from the project's top folder however it was given to the script, and every issue, comment and merge message is rewritten before it is posted: the project's own folder is dropped (`js/board.js`), the folder it sits in becomes `../` and the home folder `~/`. Those quote words the scripts did not write (a worker's last report, a reviewer's reasons, the end of a failing test run). The terminal and `tests/out/swarm/` keep the full paths.
+
 ## Built to keep Claude's token use down
 
 - Test output Claude reads is quiet: a passing full run is about 5 lines instead of hundreds.

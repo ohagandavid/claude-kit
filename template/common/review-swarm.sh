@@ -87,7 +87,9 @@ try_merge() {
   echo "tests: $name merged into $BASE, running $TEST_CMD" >&2
   if bash -c "$TEST_CMD" > "$log" 2>&1; then
     local closes=; closes=$(issue_of "$id") && [ -n "$closes" ] && closes="Closes #$closes"
-    git commit -q -m "Swarm merge: $id" -m "From branch swarm/$name. Review: $(cat "$OUT/$name.approved" 2>/dev/null)" ${closes:+-m "$closes"}
+    # The reviewer's words go into the commit, and so to GitHub with main: without this
+    # machine's folders, like a comment (for_github).
+    git commit -q -m "Swarm merge: $id" -m "From branch swarm/$name. Review: $(for_github 2>/dev/null < "$OUT/$name.approved")" ${closes:+-m "$closes"}
     return
   fi
   git merge --abort
