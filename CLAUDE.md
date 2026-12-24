@@ -16,9 +16,12 @@ into a new project, so these rules and `.claude/` here never reach one.
 - **`./test-kit.sh` must exit 0** before anything is handed back (`--no-gradle` while
   working, a few seconds; the full run, with a few real Gradle runs, before the merge;
   `--full` also builds a project of each type in Docker; `--live` also runs two real Claude
-  Code sessions on Haiku, 15 to 20 cents, for what only the real thing shows: run it when a
+  Code sessions on Haiku, 40 to 50 cents, for what only the real thing shows: run it when a
   change touches hooks, settings, agents or the request loop's skills). Every story's
   scenarios get checks in `test-kit.sh`, under the scenario's own name.
+- **GitHub runs `./test-kit.sh` on every push and pull request** (`.github/workflows/test-kit.yml`,
+  read-only, no secrets, never `--full` or `--live`). After the owner pushes, look at the run
+  (`gh run list`, and `gh run view <id> --log-failed` when it failed) and tell them how it went.
 - **Design doc**: keep `docs/design.md` true to the kit, then `docs/make-kit-doc.sh` for
   `docs/Claude-Starter-Kit-design.odt`; keep `README.md` in step.
 - **Merge to `main` locally**, re-run `./test-kit.sh` there; never push without the owner's OK.

@@ -44,9 +44,20 @@ Rules for the graph:
 - Every file a task changes is in exactly one task's `owns`. A path ending in `/` owns
   everything under it. Shared files (index.html, style.css, a shared steps file) get one
   owner; the others name what they need from it in the contract.
+- **Files a headless worker can't write go in a task of their own.** Claude Code refuses a
+  headless worker anything under `.claude/` (agents, hooks, settings, the orchestra) and
+  `.mcp.json`, so the swarm can't do a task that owns them. Give those files to a task that
+  owns nothing else, and say in its section of the spec that it is done in the session; the
+  other tasks can still be swarmed.
 - `after` lists the tasks whose merged work a task needs. Leave it empty when a task only
   needs the contract: that is what lets tasks run at once.
 - Keep `reads` to the two to five files a task truly needs. Workers see nothing else.
+- **Name every file from the project's top folder** (`js/score.js`, `docs/plans/<task>.md`),
+  and a folder beside the project as `../<folder>/` (`../reference/CLAUDE.md`): every
+  worktree sits beside the main checkout, so that path works in each. Never an absolute path
+  (`/...`, `~/...`, a drive letter) in `owns`, `reads`, `contract`, the prompts or the spec:
+  a plan is committed and may be published as issues, so it must not say where things sit on
+  this machine. The swarm scripts and `./plan-issues.sh` refuse a plan that does.
 - Prefer three to six tasks. A request small enough for one task gets one task.
 - Story steps and screens belong to the task that makes them pass.
 - **Docker in the plan.** When the story needs something new in Docker (a database, another

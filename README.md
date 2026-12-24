@@ -8,6 +8,8 @@ Lightlag or to games.
 
 ## Use it
 
+    git clone https://github.com/ohagandavid/claude-kit
+    cd claude-kit
     ./init.sh --list-types                        # js    JavaScript/HTML in the browser, no build step
                                                   # java  Java 21 web app, Gradle, Playwright and Cucumber-JVM
     ./init.sh --type js ~/code/my-app "My App"
@@ -18,11 +20,17 @@ Lightlag or to games.
 existing repo: it never overwrites a file, it lists the ones it skipped), puts the project's
 name in (`__PROJECT__` the name, `__project__` the slug, `__package__` and `__pkgpath__` a
 Java package made from the slug, in text and in paths), and starts a git repo if there isn't one. Without `--type` it asks in a terminal
-and makes a `js` project when nobody can answer (a script). `./test-kit.sh` tests the kit
-itself (a few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once and has each type's Playwright MCP server open a page, `--live` also runs two real Claude Code sessions on Haiku, 15 to 20 cents, to check where a subagent's worktree starts, what the hooks are sent, and that a request is met with the `/story-first-request` skill). Then paste `PROJECT-INSTRUCTIONS.md` into the new claude.ai project's
+and makes a `js` project when nobody can answer (a script). Then paste `PROJECT-INSTRUCTIONS.md` into the new claude.ai project's
 instructions. The template carries a tiny placeholder app (a counter) whose story, screens,
 unit tests and design doc all pass, so the pipeline is proven before the first real request;
 replace it story first.
+
+`./test-kit.sh` tests the kit itself, with a stand-in for Claude Code, so nothing costs (a
+few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once and has each type's Playwright MCP server open a page, `--live` also runs two real Claude Code sessions on Haiku, 40 to 50 cents, to check where a subagent's worktree starts, what the hooks are sent, and that a request is met with the `/story-first-request` skill).
+GitHub runs `./test-kit.sh` on every push and every pull request
+(`.github/workflows/test-kit.yml`: Ubuntu, Java 21, the Gradle runs included, read-only and
+with no secrets): a failing test fails the check, and the run's summary lists each `FAIL`
+line. `--full` and `--live` run only on a machine with Docker and Claude Code.
 
 ## An orchestra in a box
 
@@ -53,7 +61,22 @@ side as headless `claude -p` workers (the implementer's model, 3 at once, 15 tur
 rejected without asking a model, a reviewer on the reviewer's model gives a JSON verdict, approved branches are
 merged one at a time with the full tests run before the merge is committed, and rejections
 go back to the worker at most twice. `--best-of 2` races a stubborn task on the implementer's and the planner's models.
-Nothing resets, force-deletes or pushes.
+Nothing resets, force-deletes or pushes. Claude Code won't let a headless worker write anything
+under `.claude/`, or `.mcp.json`, so the planner gives those files a task of their own and
+`swarm.sh` leaves it to the main session: `./swarm.sh --session <plan> <task-id>` sets up its
+worktree, branch and claim, and `review-swarm.sh` reviews and merges it with the rest, sending
+a rejection back to the session rather than to a worker. Workers keep their last report to 600
+characters; a longer one is cut after a whole line on its issue, with a note saying where the rest is.
+
+**A fallback model.** Claude Code's own fallback (`fallbackModel` in a project's
+`.claude/settings.json`: opus, then sonnet) takes over when a model is busy or unavailable,
+but not when your usage limit for it is used up: then a subagent just stops with "You've hit
+your Fable limit · resets 3am". So the kit goes one model down itself, fable → opus → sonnet →
+haiku (`FALLBACK_MODELS` in `.claude/orchestra.env`): the orchestra has the main session start
+the stopped subagent again on the next model, and `swarm.sh` and `review-swarm.sh` run a worker,
+a review or a rework again the same way, each saying which model did the work. When every
+model on the way is at its limit, nothing counts as failed or rejected: the branch and its
+worktree wait, and the same command run once the limit resets picks them up.
 
 Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Write before it happens: an implementer or designer claims its task (`.claude/own-task.sh <plan> <task-id>`, or `--files a,b`) and may then edit only that task's files, never the contract; the planner keeps to `docs/plans/`, the story-writer to `tests/stories/`, the doc-writer to `docs/`; swarm workers are claimed by `swarm.sh`; the main session is free unless it claims a task.
 
@@ -62,6 +85,8 @@ The reviewer, the planner and the story-writer are held to the few git commands 
 Four more hooks back it up. `own-commit.sh` checks every changed file in the worktree by the same rules when a `git commit` runs, so a file changed by a shell command (`sed -i`, `>`, a script), which the edit hook can't see, is caught before it reaches a branch. `commit-first.sh` sends an implementer or designer, or a swarm worker, back once to commit before it stops. `status.sh` starts every session with a few lines on where it stands (branch and worktree, the claim, how a request starts, a story awaiting the owner's OK, the last run's failures, plans not yet merged), and says so when `jq` is missing, because without it every hook lets everything through (`init.sh` says the same when it makes the project, and names a missing `docker` too). In a js project `js-syntax.sh` runs `node --check` on each saved `.js` file. The `test-runner` names the probable file for each failure.
 
 Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (after the owner's OK) publishes a plan's tasks as issues plus a tracking issue; the swarm scripts then comment on progress and reviews, and merge commits say `Closes #N`. Nothing pushes; without a remote or `gh` everything stays local.
+
+A plan never says where things sit on the machine it was written on, because it is committed and may be published: `swarm.sh`, `review-swarm.sh` and `plan-issues.sh` stop on a plan that names a file by an absolute path (`/...`, `~...`, a drive letter), or whose prompts or spec name the folder the project sits in or the user's home folder, and say which path and how to write it (from the project's top folder, or `../<folder>/` for a folder beside it). Each type's `CLAUDE.md` gives the same rule for everything committed.
 
 ## Built to keep Claude's token use down
 
@@ -147,7 +172,7 @@ owner pushes themselves. Both force-pushes are denied everywhere.
 - **Java compile check** (java). After each save of a `.java` file, `java-compile.sh` runs Gradle's incremental compile, offline, and sends back the file, the line and the compiler's message, three errors at most. It takes a second or two, and says nothing when it can't run.
 - **`hook-auditor`** (the kit only, `.claude/agents/`). An Opus subagent that tries inputs against a hook in a scratch project and reports each way round as a row for `test-kit.sh`. Run it whenever a hook changes.
 - **`/sync-from-kit <kit>`** (every project; only the owner starts it). Makes a fresh project of the same type and name from the kit as it is now, compares, and lists what the project lacks, what differs, what is the project's own and what the kit has dropped or renamed since (an old skill or hook, to be removed so it does not linger beside its replacement); nothing is merged or removed before the owner's OK. `init.sh` writes `.claude/kit.json` (type, name, slug, the kit's commit) so a project knows what it was made from.
-- **`/claude-code-upgrade-check`** (the kit only). Compares `claude --version` with `docs/claude-code-version.txt`, the version `./test-kit.sh --live` last passed on (the live run writes it), asks before spending 15 to 20 cents on a new live run, and reports a newer Playwright MCP or Context7 version without changing a pin.
+- **`/claude-code-upgrade-check`** (the kit only). Compares `claude --version` with `docs/claude-code-version.txt`, the version `./test-kit.sh --live` last passed on (the live run writes it), asks before spending 40 to 50 cents on a new live run, and reports a newer Playwright MCP or Context7 version without changing a pin.
 - **Context7** (java). `.mcp.json` also starts the Context7 documentation server (`@upstash/context7-mcp`, pinned), so agents look up Playwright for Java and Cucumber-JVM instead of guessing. A lookup sends the library's name and the question to Context7's service, nothing of the project's code; take `context7` out of `enabledMcpjsonServers` to switch it off.
 
 ## The code has a plan
@@ -165,7 +190,7 @@ Every new project unit-tests its code, and a full run fails below 100% coverage.
 | Coverage is measured by | Node's own record (`NODE_V8_COVERAGE`), read by `tests/coverage.js` with acorn; no new package. The code is every script `index.html` loads, counted in characters without comments or blank space | JaCoCo, Gradle's own plugin, its version pinned in `build.gradle.kts`, over the JUnit tests and the stories together |
 | A full run fails unless | all the tests together ran 100% of every script, and the unit tests alone 100% of the rules (the folders the map does not mark as touching the page) | 100% of lines and 100% of branches of every class under `src/main/java` ran |
 | It says | `Coverage: 100% of the app's code ran (app 100, gui 100, main.js 100); ...`, and below 100% each script's functions and lines that never ran; `tests/out/coverage.txt` and `.json` have every script | `Coverage: 100% of lines, 100% of branches`, and below 100% each file's lines never run and branches never taken; `build/reports/jacoco/test/html/index.html` has every class line by line |
-| A narrowed run | `--story` or `UNIT_TESTS`: measured only with `--coverage`, marked as narrowed, never held. `--quick --coverage` holds the 100% without the photographs; `--plan` lists a run's stages | `--tests` or `-Dcucumber.filter.name`: neither measured nor held |
+| A narrowed run | `--story` or `UNIT_TESTS`: measured only with `--coverage`, marked as narrowed, never held. `--quick --coverage` holds the 100% without the photographs; `--plan` lists a run's stages | `--tests` or `-Dcucumber.filter.name=".*word.*"` (the regex must match a scenario's whole name): neither measured nor held |
 
 Both placeholder apps start at 100%. The Java `App` gave its choice of port a method of its own (`port(args, env)`) and `main` a body a test can call (`run`), so that every line and branch of it runs in `AppTest`. The page's own script in a Java project runs in the browser, where JaCoCo does not measure; the stories play it. Each design document gives the last full run's coverage (`{{coverage}}`).
 

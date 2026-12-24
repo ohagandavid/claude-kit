@@ -13,7 +13,7 @@ version `./test-kit.sh --live` last passed on, and the date.
 1. Compare `claude --version` with the first field of `docs/claude-code-version.txt`.
    - **The same**: say so, with the date it passed, and run nothing.
    - **No file yet, or a different version**: tell the owner both versions and that the live
-     check costs 15 to 20 cents, and **wait for their OK** (in an unattended run, report and
+     check costs 40 to 50 cents, and **wait for their OK** (in an unattended run, report and
      stop here).
 2. After the OK: `./test-kit.sh --no-gradle --live`. It runs two real sessions on Haiku in
    scratch projects and, when every live check passes, writes the new version and date to

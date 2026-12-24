@@ -8,6 +8,11 @@
 #      as "Swarm merge: <task-id>" only if they pass; otherwise the merge is undone.
 # A rejection goes back to a worker in the branch's worktree, at most MAX_REVIEWS (2) times;
 # then the branch is left for the owner, with the reasons in tests/out/swarm/<name>.review.
+# A branch no headless worker made (the main session's, after swarm.sh --session), or one whose
+# task owns files a headless worker can't write, goes back to the session instead.
+# A review or a rework that a used-up usage limit stops runs again on the next model down
+# FALLBACK_MODELS. When the limit stops every model on the way, that is no rejection: the
+# branch waits, and running review-swarm.sh again once the limit resets picks it up.
 # It never resets, force-deletes or pushes a branch. Settings as in swarm.sh.
 set -eu
 HERE=$(git rev-parse --show-toplevel)
@@ -15,7 +20,7 @@ cd "$HERE"
 # shellcheck source=/dev/null
 . "$HERE/.claude/swarm-lib.sh"
 
-case ${1:-} in ''|-h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+case ${1:-} in ''|-h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 2 ;; esac
 swarm_load_plan "$1"; shift
 BASE=$(git branch --show-current)
 case $BASE in ''|swarm/*) die "Run this on the task branch the swarm started from." ;; esac
@@ -23,6 +28,20 @@ case $BASE in ''|swarm/*) die "Run this on the task branch the swarm started fro
 mkdir -p "$OUT"
 REVIEW_RULES=$(awk 'f > 1; /^---$/ { f++ }' "$HERE/.claude/agents/reviewer.md" 2>/dev/null)
 VERDICT='{"type":"object","properties":{"approved":{"type":"boolean"},"reason":{"type":"string"}},"required":["approved","reason"]}'
+
+# Runs the reviewer on the branch's diff and prints Claude Code's JSON result.
+#   run_review <model> <task-id> <name>
+run_review() {
+  local model=$1 id=$2 name=$3
+  git diff "$BASE...swarm/$name" | (cd "$(worktree_for "$name")" && "$CLAUDE" -p \
+    "Review the diff on standard input: branch swarm/$name, task \"$id\" of the plan $PLAN (spec: ${SPEC:-none}). The task: $(plan_task "$id" '.prompt'). It may change only: $(plan_task "$id" '.owns // [] | join(", ")')." \
+    --model "$model" --max-turns "$MAX_TURNS" --output-format json --json-schema "$VERDICT" \
+    --append-system-prompt "$REVIEW_RULES" --allowedTools "Read,Glob,Grep,Skill")
+}
+
+# What gate prints, before how far down it got, when a usage limit stopped the review on every
+# model: no verdict, and so no rejection.
+LIMITED='Not reviewed: '
 
 # Prints nothing when the branch may be merged, else the reason it may not.
 gate() {
@@ -42,11 +61,11 @@ gate() {
     return
   fi
   echo "review: $name on $REVIEW_MODEL" >&2
-  json=$(git diff "$BASE...swarm/$name" | (cd "$(worktree_for "$name")" && "$CLAUDE" -p \
-    "Review the diff on standard input: branch swarm/$name, task \"$id\" of the plan $PLAN (spec: ${SPEC:-none}). The task: $(plan_task "$id" '.prompt'). It may change only: $(plan_task "$id" '.owns // [] | join(", ")')." \
-    --model "$REVIEW_MODEL" --max-turns "$MAX_TURNS" --output-format json --json-schema "$VERDICT" \
-    --append-system-prompt "$REVIEW_RULES" --allowedTools "Read,Glob,Grep,Skill") 2>>"$OUT/$name.err") || true
-  printf '%s\n' "$json" > "$OUT/$name.verdict.json"
+  if ! run_down "$OUT/$name.verdict" "$name" "$REVIEW_MODEL" run_review "$id" "$name"; then
+    printf '%s%s' "$LIMITED" "$(limits_note "$OUT/$name.verdict")"
+    return
+  fi
+  json=$(cat "$OUT/$name.verdict.json")
   if [ "$(jq -r '(.structured_output // (.result | fromjson? ) // {}) | .approved' <<< "$json" 2>/dev/null)" = true ]; then
     jq -r '(.structured_output // (.result | fromjson?)).reason' <<< "$json" > "$OUT/$name.approved"
     return
@@ -77,16 +96,29 @@ try_merge() {
 }
 
 # Reviews one branch until it merges or runs out of rounds. Returns 0 when merged.
+# The session's branches (no worker's result in tests/out/swarm/<name>.json, or a task that
+# owns files a headless worker can't write) go back to the session when rejected: a headless
+# worker could not fix them.
 review_branch() {
-  local id=$1 name=$2 model=$3 round=0 reason wt
+  local id=$1 name=$2 model=$3 round=0 reason wt session= where back=
   wt=$(worktree_for "$name")
+  if [ -n "$(session_only "$id")" ] || [ ! -f "$OUT/$name.json" ]; then session=1; fi
+  where="in $wt"; [ -d "$wt" ] || where="on its branch (it has no worktree)"
   if [ "$(git rev-list --count "$BASE..swarm/$name")" -eq 0 ]; then
-    echo "$name: no commits; nothing to review (see tests/out/swarm/$name.json)." | tee "$OUT/$name.review"
+    if [ -n "$session" ]; then
+      echo "$name: no commits yet; do the task $where and commit, then run ./review-swarm.sh $PLAN $id again." | tee "$OUT/$name.review"
+    else
+      echo "$name: no commits; nothing to review (see tests/out/swarm/$name.json)." | tee "$OUT/$name.review"
+    fi
     return 1
   fi
   : > "$OUT/$name.review"
   while :; do
     reason=$(gate "$id" "$name")
+    if [ "${reason#"$LIMITED"}" != "$reason" ]; then
+      echo "waiting: $name was not reviewed: ${reason#"$LIMITED"}. Run ./review-swarm.sh $PLAN $id again once the limit resets; swarm/$name stays $where." | tee -a "$OUT/$name.review"
+      return 1
+    fi
     [ -z "$reason" ] && reason=$(try_merge "$id" "$name")
     if [ -z "$reason" ]; then
       echo "merged: $name into $BASE"
@@ -97,8 +129,15 @@ review_branch() {
     fi
     round=$((round + 1))
     printf 'Round %d: %s\n\n' "$round" "$reason" >> "$OUT/$name.review"
-    post_issue "$id" "$(printf 'Review round %d of `swarm/%s`: **rejected**.\n\n%s' "$round" "$name" "$reason")"
+    if [ -n "$session" ]; then
+      back=$'\n\n'"It goes back to the main session, which made the branch: fix it in its worktree, commit, and run review-swarm.sh again."
+    fi
+    post_issue "$id" "$(printf 'Review round %d of `swarm/%s`: **rejected**.\n\n%s%s' "$round" "$name" "$reason" "$back")"
     echo "rejected ($round): $name - $(head -n1 <<< "$reason")"
+    if [ -n "$session" ]; then
+      echo "back to the session: fix swarm/$name $where, commit, and run ./review-swarm.sh $PLAN $id again (reasons: tests/out/swarm/$name.review)"
+      return 1
+    fi
     if [ "$round" -gt "$MAX_REVIEWS" ]; then
       echo "left for the owner: swarm/$name in $wt (reasons: tests/out/swarm/$name.review)"
       post_issue "$id" "\`swarm/$name\` used its $MAX_REVIEWS review rounds and is left for the owner to look at (local worktree, not pushed)."
@@ -107,10 +146,13 @@ review_branch() {
     [ -d "$wt" ] || git worktree add -q "$wt" "swarm/$name"
     claim_task "$wt" "$id"
     echo "rework: $name on $model (round $round of $MAX_REVIEWS)"
-    ( cd "$wt" && run_worker "$model" "$(task_prompt "$id")
+    if ! ( cd "$wt" && run_down "$OUT/$name.rework-$round" "$name" "$model" run_worker "$(task_prompt "$id")
 
 Your last commit was rejected at review. Fix exactly this, run the tests again and commit:
-$reason" ) > "$OUT/$name.rework-$round.json" 2>>"$OUT/$name.err" || true
+$reason" ); then
+      echo "waiting: $name's rework never ran: $(limits_note "$OUT/$name.rework-$round"). Run ./review-swarm.sh $PLAN $id again once the limit resets; swarm/$name stays $where." | tee -a "$OUT/$name.review"
+      return 1
+    fi
   done
 }
 

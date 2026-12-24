@@ -9,7 +9,7 @@
 #                             run two Java worktrees' Docker tests at once from an empty Gradle
 #                             cache, and have each type's Playwright MCP server open a page
 #                             (fetching its browser, about 170 MB, if this machine lacks it)
-#   ./test-kit.sh --live      also run two real Claude Code sessions (Haiku, 15 to 20 cents) in
+#   ./test-kit.sh --live      also run two real Claude Code sessions (Haiku, 40 to 50 cents) in
 #                             scratch projects, to check what only the real thing can show:
 #                             where a subagent's worktree starts, what the hooks are sent,
 #                             that an agent can load one of Docker's skills (on a machine with them),
@@ -138,6 +138,15 @@ while [ $# -gt 0 ]; do
 done
 id=$(sed -nE 's/.*\(id ([^)]+)\).*/\1/p; s/.*task "([^"]+)" of the plan.*/\1/p' <<< "$prompt" | head -n1)
 printf '%s\n' "$(date +%s.%N) $model ${schema:+review} ${id:-?} $PWD $(printf '%s ' "${args[@]}" | tr '\n' ' ')" >> "$FAKE/log"
+# A model whose usage limit is used up: $FAKE/limit-<fable|opus|sonnet|haiku> holds when it
+# resets. Claude Code refuses at once, with what it prints for a used-up limit.
+fam=${model#claude-}; fam=${fam%%-*}
+if [ -f "$FAKE/limit-$fam" ]; then
+  [ -n "$schema" ] && cat > /dev/null
+  jq -nc --arg r "You've hit your ${fam^} limit · resets $(cat "$FAKE/limit-$fam") (America/Denver). Switch to another model to continue." \
+    '{type:"result",subtype:"success",is_error:true,api_error_status:429,api_error_type:"rate_limit_error",result:$r,num_turns:1,total_cost_usd:0}'
+  exit 1
+fi
 reply() { jq -nc --arg r "$1" --argjson s "${2:-null}" '{type:"result",subtype:"success",is_error:false,result:$r,structured_output:$s,num_turns:3,total_cost_usd:0.0125}'; }
 if [ -n "$schema" ]; then
   cat > /dev/null
@@ -164,8 +173,9 @@ case $b in
     [ "$b" = stray ] && echo stray > stray.txt
     [ "$b" = badtest ] && echo FAIL >> "$own"
     [ "$b" = "badtest-$model" ] && echo FAIL >> "$own"
-    git add -A . && git commit -qm "task $id" && reply "DONE
-committed" ;;
+    if [ -f "$FAKE/report-$id" ]; then r=$(cat "$FAKE/report-$id"); else r="DONE
+committed"; fi
+    git add -A . && git commit -qm "task $id" && reply "$r" ;;
 esac
 EOF
 chmod +x "$TMP/bin/claude"
@@ -489,7 +499,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|docker-skills)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -752,6 +762,93 @@ check "swarm carried on" grep -qE '^done +board ' <<< "$out"
 out=$(cd "$D6" && GH_DOWN=1 ./review-swarm.sh docs/plans/feature.json board 2>&1); rc=$?
 check "review carried on and merged" grep -q 'merged: board into feature' <<< "$out"
 check "review exit 0" test $rc -eq 0
+
+# ---------- A plan names files by relative paths (tests/stories/plan-paths.feature) ----------
+# plan_with <jq arguments>: the sample plan with something changed
+plan_with() { jq -c "$@" <<< "$plan_gh"; }
+# stopped <project> <script> [VAR=value]: runs the script on the plan, keeps its words in $out,
+# and passes when it stopped with nothing posted, no worker started and the plan as it was
+stopped() {
+  local d=$1 script=$2 before rc; shift 2
+  before=$(md5sum < "$d/docs/plans/feature.json"); ghreset; rm -f "$FAKE/log"
+  out=$(cd "$d" && env "$@" "./$script" docs/plans/feature.json 2>&1); rc=$?
+  [ $rc -ne 0 ] && [ ! -s "$GHLOG" ] && [ ! -e "$FAKE/log" ] && [ "$(md5sum < "$d/docs/plans/feature.json")" = "$before" ]
+}
+HOW="Write a path from the project's top folder (docs/plans/<task>.md), or as ../<folder>/ for a folder beside the project."
+
+scenario "A plan that names a file by an absolute path is not published"
+PA=$(newproj paths-abs <<< "$(plan_with '.tasks[0].reads = ["/srv/reference/CLAUDE.md"]')")
+check "it stops before anything is posted to GitHub" stopped "$PA" plan-issues.sh
+check "it names the path, and where the plan has it ($out)" grep -qxF 'docs/plans/feature.json names a file by an absolute path: "/srv/reference/CLAUDE.md" (task "board", reads).' <<< "$out"
+check "and says how to write it" grep -qF "$HOW" <<< "$out"
+check "and why" grep -qF "A plan is committed and can be published as issues, so it never says where things sit on this machine." <<< "$out"
+
+scenario "A path from a home folder is refused too"
+PH=$(newproj paths-home <<< "$(plan_with '.tasks[0].owns = ["~/shop/board.txt"]')")
+check "it stops the same way" stopped "$PH" plan-issues.sh
+check "naming the path ($out)" grep -qxF 'docs/plans/feature.json names a file by an absolute path: "~/shop/board.txt" (task "board", owns).' <<< "$out"
+check "and how to write it" grep -qF "$HOW" <<< "$out"
+PH=$(newproj paths-every <<< "$(plan_with '.spec = "/srv/shop/docs/plans/feature.md" | .contract = ["~/shop/contract.md"] | .tasks[1].reads = ["C:\\shop\\art.txt", "art/c:olour.txt"]')")
+check "a drive letter, the spec and the contract are held to it as well" stopped "$PH" plan-issues.sh
+check "and every such path is named at once ($out)" grep -qxF 'docs/plans/feature.json names a file by an absolute path: "/srv/shop/docs/plans/feature.md" (the spec), "~/shop/contract.md" (the contract), "C:\shop\art.txt" (task "art", reads).' <<< "$out"
+
+scenario "A prompt or a spec that names the machine's folders is refused"
+PP=$(newproj paths-prompt <<< "$(plan_with --arg d "$TMP" '.tasks[0].prompt = "Write board.txt like \($d)/reference/board.txt"')")
+check "it stops before anything is posted" stopped "$PP" plan-issues.sh
+check "and says the plan names a folder of this machine ($out)" grep -qxF "docs/plans/feature.json names a folder of this machine: $TMP (the folder this project sits in), in the prompt of task \"board\"." <<< "$out"
+check "and how to write it" grep -qF "$HOW" <<< "$out"
+PS=$(newproj paths-spec <<< "$plan_gh")
+printf 'The board is drawn as in /home/kit-owner/notes/board.txt.\n' >> "$PS/docs/plans/feature.md"; git -C "$PS" commit -qam spec
+check "the same happens when the spec names the user's home folder" stopped "$PS" plan-issues.sh HOME=/home/kit-owner
+check "with the spec's line ($out)" grep -qxF 'docs/plans/feature.md, the spec of docs/plans/feature.json, names a folder of this machine: /home/kit-owner (your home folder), in line 2.' <<< "$out"
+ghreset
+out=$(cd "$PS" && HOME=/home/kit ./plan-issues.sh docs/plans/feature.json 2>&1); rc=$?
+check "another folder whose name only starts the same is not it ($out)" test $rc -eq 0
+# the folder by another name: the session came in through a link to it
+mkdir -p "$TMP/paths-real"; ln -s "$TMP/paths-real" "$TMP/paths-via"
+PL=$(newproj paths-real/shop <<< "$(plan_with --arg d "$TMP/paths-via" '.tasks[0].prompt = "Write board.txt like \($d)/reference/board.txt"')")
+ghreset
+out=$(cd "$TMP/paths-via/shop/docs" && ../plan-issues.sh docs/plans/feature.json 2>&1); rc=$?
+check "a link to the folder: the plan may not name it by the name the session came in by" test $rc -ne 0 -a ! -s "$GHLOG"
+check "and that is the name it is told ($out)" grep -qxF "docs/plans/feature.json names a folder of this machine: $TMP/paths-via (the folder this project sits in), in the prompt of task \"board\"." <<< "$out"
+
+scenario "The swarm does not start on such a plan"
+check "swarm.sh stops" stopped "$PA" swarm.sh
+check "with the same words ($out)" bash -c "grep -qxF 'docs/plans/feature.json names a file by an absolute path: \"/srv/reference/CLAUDE.md\" (task \"board\", reads).' <<< \"\$1\" && grep -qF \"\$2\" <<< \"\$1\"" _ "$out" "$HOW"
+check "no worktree is made" bash -c "! ls -d '$PA'-swarm-* && test \"\$(git -C '$PA' worktree list | wc -l)\" -eq 1"
+check "no branch either" bash -c "! git -C '$PA' show-ref | grep -q refs/heads/swarm/"
+check "review-swarm.sh stops on it too" stopped "$PA" review-swarm.sh
+check "with the same words ($out)" grep -qxF 'docs/plans/feature.json names a file by an absolute path: "/srv/reference/CLAUDE.md" (task "board", reads).' <<< "$out"
+check "the swarm stops on a prompt that names the folder, too" stopped "$PP" swarm.sh
+check "and says which folder ($out)" grep -qF "names a folder of this machine: $TMP (the folder this project sits in), in the prompt of task \"board\"." <<< "$out"
+
+scenario "Relative paths pass, also to a folder beside the project"
+PR=$(newproj paths-rel <<< "$(plan_with '.tasks[0].reads = ["index.html", "../reference/CLAUDE.md"] | .tasks[0].prompt = "Write board.txt as https://example.com/board shows, like ../reference/board.txt"')"); ghreset
+out=$(cd "$PR" && ./plan-issues.sh docs/plans/feature.json 2>&1); rc=$?
+check "the plan is published ($out)" test $rc -eq 0 -a "$(ghcalls 'issue create')" -eq 3
+check "the issue's body names the folder beside the project" grep -qF 'Reads**: `index.html`, `../reference/CLAUDE.md`' "$GHLOG"
+git -C "$PR" add -A && git -C "$PR" commit -qm pub
+out=$(cd "$PR" && ./swarm.sh docs/plans/feature.json board 2>&1); rc=$?
+check "swarm.sh starts the worker ($out)" bash -c "test $rc -eq 0 && grep -qE '^done +board ' <<< \"\$1\"" _ "$out"
+check "whose brief names the same path" grep -qF 'Files to read first: index.html, ../reference/CLAUDE.md' "$FAKE/log"
+
+scenario "The planner and CLAUDE.md say how to name files"
+P=$PR/.claude/agents/planner.md
+check "planner: every file from the project's top folder" has "$P" "**Name every file from the project's top folder**"
+check "planner: a folder beside the project as ../<folder>/" has "$P" 'a folder beside the project as `../<folder>/`'
+check "planner: never by an absolute path" has "$P" 'Never an absolute path'
+check "planner: in owns, reads, the contract, the prompts and the spec" grep -qF '`owns`, `reads`, `contract`, the prompts or the spec' "$P"
+check "planner: the scripts refuse such a plan" has "$P" 'refuse a plan that does'
+for t in js java; do
+  C=$KIT/template/$t/CLAUDE.md
+  check "$t CLAUDE.md: relative paths only" has "$C" '**Relative paths only.**'
+  check "$t CLAUDE.md: of everything committed or published" grep -qF 'What is committed may be pushed, and a plan may be published as' "$C"
+  check "$t CLAUDE.md: from the project's top folder" grep -qF "Name a file from the project's top folder" "$C"
+  check "$t CLAUDE.md: a folder beside the project as ../<folder>/" has "$C" 'a folder beside the project as `../<folder>/`'
+  check "$t CLAUDE.md: plans, docs, comments and commit messages" grep -qF 'docs, comments and commit messages' "$C"
+done
+check "the kit's README says what a plan may not name" grep -qF 'stop on a plan that names a file by an absolute path' "$KIT/README.md"
+check "the design document says so" bash -c "unzip -p '$KIT/docs/Claude-Starter-Kit-design.odt' content.xml | grep -qF 'A plan says nothing of the machine it was written on.'"
 
 # ---------- Guards at the commit, the stop and the start (tests/stories/session-guards.feature) ----------
 # run_hook <hook> <dir> <json>: runs a project hook as Claude Code would, from <dir>
@@ -1136,7 +1233,7 @@ EOF
   echo "live: one real Claude Code session on Haiku (a minute or two)..."
   # The scratch folder was never trusted, so the project's own allow rules don't apply to a
   # headless run: the few commands the two subagents need are allowed here instead.
-  (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim.' \
+  (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim. If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says, and say which model it ran on.' \
     --model haiku --max-turns 14 --output-format json \
     --allowedTools "Agent,Skill,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/result.json" 2> "$L/err.txt")
   G=$L/probe.log; touch "$G"
@@ -1179,6 +1276,9 @@ EOF
     echo "skip: live: this machine has no docker-skills plugin (claude plugin list), so no agent was asked to load a Docker skill. Get it with: claude plugin marketplace add docker/skills && claude plugin install docker-skills@docker"
   fi
   echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
+  # tests/stories/model-fallback.feature: a subagent that a usage limit stopped was started
+  # again one model down, so the models that ran say whether that happened.
+  echo "live: the models that ran: $(jq -r '.modelUsage // {} | keys | join(", ")' "$L/result.json" 2>/dev/null)."
 
   # A second, short session (tests/stories/story-first-request.feature): a fresh project on a
   # clean main, and nothing but a request, as the owner would type it. What matters is what it
@@ -1882,8 +1982,11 @@ else
   (cd "$UV" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test --tests '*AppTest' --console=plain > "$TMP/unit-java-narrow.log" 2>&1); rc=$?
   check "one class passes, gap or no gap" test $rc -eq 0
   check "the 100% is not checked" grep -qx '> Task :coverage SKIPPED' "$TMP/unit-java-narrow.log"
-  (cd "$UV" && env -u TEST_CMD -u QUICK_TEST_CMD ./gradlew test -Dcucumber.filter.name=plural --console=plain > "$TMP/unit-java-filter.log" 2>&1); rc=$?
+  # the narrowed run tests/README.md gives as its example; java-name-filter's scenarios, below, read what it ran
+  NARROW=$(sed -nE 's/^    (\.\/gradlew test -Dcucumber\.filter\.name=[^ ]+) .*/\1/p' "$UV/tests/README.md")
+  (cd "$UV" && eval "env -u TEST_CMD -u QUICK_TEST_CMD $NARROW --console=plain" > "$TMP/unit-java-filter.log" 2>&1); rc=$?
   check "nor with Cucumber's filter" bash -c "test $rc -eq 0 && grep -qx '> Task :coverage SKIPPED' '$TMP/unit-java-filter.log'"
+  cat "$UV"/build/test-results/test/TEST-feature*.xml > "$TMP/unit-java-filter.xml" 2>/dev/null
   git -C "$UV" checkout -q -- . 2>/dev/null || true
 fi
 
@@ -1984,6 +2087,40 @@ if [ -n "$FULL" ]; then
   check "a narrowed run reports, gap or no gap ($(tail -n 3 <<< "$out" | head -n 1))" bash -c "test $rc -eq 0 && grep -q '^Coverage of this narrowed run: ' <<< \"\$1\"" _ "$out"
   git -C "$PJ" checkout -q -- .
 fi
+
+# ---------- The Java type's example for one scenario (tests/stories/java-name-filter.feature) ----------
+JR=$KIT/template/java/tests/README.md JC=$KIT/template/java/CLAUDE.md
+# example <file>: the regex of the file's first narrowed run by scenario
+example() { sed -nE 's/.*\.\/gradlew test -Dcucumber\.filter\.name="([^"]+)".*/\1/p' "$1" | head -n1; }
+# whole <regex>: the placeholder story's scenarios whose whole name the regex matches, which is
+# what Cucumber's filter asks on JUnit 5
+whole() { sed -nE 's/^  Scenario: //p' "$KIT/template/java/tests/stories/counter.feature" | grep -xE -- "$1"; }
+
+scenario "The example runs the scenario it names"
+check "the README's example matches the whole name of the scenario it names" test "$(whole "$(example "$JR")")" = "Several clicks are counted in the plural"
+check "CLAUDE.md's example matches the whole name of \"The app greets the user by name\"" test "$(whole "$(example "$JC")")" = "The app greets the user by name"
+check "the bare words they gave before match no scenario's whole name" test -z "$(whole plural)$(whole greets)"
+if [ ! -s "$TMP/unit-java-filter.xml" ]; then
+  echo "skip: no real Gradle run (--no-gradle, or no Java 21)"
+else
+  # the run is the one "A narrowed Java run does not fail on the share" made, from the README's own line
+  check "the run was the README's example ($NARROW)" test "$NARROW" = './gradlew test -Dcucumber.filter.name=".*plural.*"'
+  check "the scenario it names ran and passed" grep -qE '<testcase name="Counting - Several clicks are counted in the plural" [^>]*/>' "$TMP/unit-java-filter.xml"
+  check "the other two scenarios were skipped" test "$(grep -c '<skipped' "$TMP/unit-java-filter.xml")" -eq 2
+  check "and Gradle said the build passed" grep -q '^BUILD SUCCESSFUL' "$TMP/unit-java-filter.log"
+fi
+
+scenario "The instructions say the regex must match the whole name"
+check "CLAUDE.md gives the example with .* on each side of the word" grep -qF '`./gradlew test -Dcucumber.filter.name=".*greets.*"`' "$JC"
+check "and so does its workflow" grep -qF -- '-Dcucumber.filter.name=".*<word>.*"`' "$JC"
+check "CLAUDE.md: the regex must match the whole name" grep -qF "The filter's regex must match a scenario's whole name" "$JC"
+check "CLAUDE.md: a bare word runs no scenario and still passes" has "$JC" '(`"greets"`) runs no scenario, and Gradle still says the build passed'
+check "tests/README.md gives the example with .* on each side of the word" grep -qxF '    ./gradlew test -Dcucumber.filter.name=".*plural.*"  scenarios with "plural" in their name' "$JR"
+check "tests/README.md: the regex must match the whole name" grep -qF "keeps a scenario only when the regex matches its whole name" "$JR"
+check "tests/README.md: a bare word runs no scenario and still passes" has "$JR" 'a bare word (`"plural"`) runs no scenario, and Gradle still says the'
+check "the kit's README gives the form too" grep -qF -- '-Dcucumber.filter.name=".*word.*"` (the regex must match a scenario' "$KIT/README.md"
+check "the design document says why" bash -c "unzip -p '$KIT/docs/Claude-Starter-Kit-design.odt' content.xml | grep -qF 'keeps a scenario only when the regex matches its whole name'"
+check "no example with a bare word is left in the Java type" bash -c "! grep -rnE 'cucumber\.filter\.name=\"?[A-Za-z]+\"?([ \`]|\$)' '$KIT/template/java'"
 
 # ---------- Five things from Lightlag (tests/stories/lightlag-sync.feature) ----------
 LJ=$TMP/sync-js LV=$TMP/sync-java
@@ -2172,6 +2309,87 @@ check "after the page is there" test "$(grep -n 'document.fonts' "$W" | cut -d: 
 check "with the reason" has "$W" "The canvas does not wait for a face it has not used yet"
 check "the design document says what came from Lightlag" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Five things from Lightlag'
 check "and the README" has "$KIT/README.md" "## Five things from Lightlag"
+
+# ---------- The kit on GitHub ----------
+scenario "A new project's instructions say where the kit lives"
+P=$KIT/PROJECT-INSTRUCTIONS.md
+check "clone the kit from GitHub" has "$P" "clone https://github.com/ohagandavid/claude-kit"
+check "and names no folder of the owner's machine" bash -c '! grep -qE "/mnt/|/home/" "$1"' _ "$P"
+check "the init command" has "$P" './init.sh --type <type> <folder> "<Project Name>"'
+check "how to list the types" has "$P" "./init.sh --list-types shows the types"
+check "no more \"the project files' claude-starter folder\"" bash -c "! grep -qF \"the project files' claude-starter folder\" '$P'"
+
+scenario "The README starts from the clone"
+first=$(awk '/^## Use it$/ { on = 1; next } on && /^## / { exit } on && /^    [^ ]/ { sub(/^ +/, ""); sub(/ +#.*$/, ""); print; exit }' "$KIT/README.md")
+check "its first command is the clone ($first)" test "$first" = "git clone https://github.com/ohagandavid/claude-kit"
+check "and nothing after it names the owner's machine" grep -qxF '    git clone https://github.com/ohagandavid/claude-kit' "$KIT/README.md"
+
+# step <workflow> <name>: that step's lines, from its "- name:" to the next step
+step() {
+  awk -v want="$2" '
+    { line = $0; sub(/^ +/, "", line); match($0, /^ */) }
+    on && line != "" && RLENGTH <= start { exit }
+    on { print; next }
+    line == "- name: " want { on = 1; start = RLENGTH; print }
+  ' "$1"
+}
+# step_run <workflow> <name>: the shell lines of that step's "run: |" block, unindented
+step_run() {
+  step "$1" "$2" | awk '
+    { line = $0; sub(/^ +/, "", line); match($0, /^ */) }
+    on && line != "" && RLENGTH <= key { exit }
+    on { if (ind == "" && line != "") ind = RLENGTH; print (line == "" ? "" : substr($0, ind + 1)); next }
+    line == "run: |" { on = 1; key = RLENGTH }
+  '
+}
+scenario "GitHub runs the kit's tests on every push and pull request"
+W=$KIT/.github/workflows/test-kit.yml
+WF=$(grep -vE '^[[:space:]]*#' "$W" 2>/dev/null)   # the workflow without its comments
+check "the workflow is there" test -f "$W"
+check "for every push and every pull request" grep -qx 'on: \[push, pull_request\]' <<< "$WF"
+check "on Ubuntu" grep -qE '^    runs-on: ubuntu-[0-9.]+$' <<< "$WF"
+check "with Java 21" bash -c "grep -qE '^      - uses: actions/setup-java@v[0-9]+$' <<< \"\$1\" && grep -qx \"          java-version: '21'\" <<< \"\$1\"" _ "$WF"
+check "it runs ./test-kit.sh as it is, the Gradle runs included" grep -qx './test-kit.sh 2>&1 | tee test-kit.log' <<< "$(step_run "$W" "Run the kit's tests")"
+step_run "$W" "Chromium's system libraries" | head -n 1 > "$TMP/gh-pw.sh"; echo 'echo "$pw"' >> "$TMP/gh-pw.sh"
+pw=$(cd "$KIT" && bash "$TMP/gh-pw.sh" 2>/dev/null)
+check "Chromium's libraries, for the Java type's Playwright ($pw)" bash -c "test -n '$pw' && grep -qF 'val playwrightVersion = \"$pw\"' '$KIT/template/java/build.gradle.kts'"
+check "and libatomic1, for the Node that runs Playwright's driver" grep -qx 'sudo apt-get install -y --no-install-recommends libatomic1' <<< "$(step_run "$W" "Chromium's system libraries")"
+check "it may only read the repository" bash -c "grep -qx 'permissions:' <<< \"\$1\" && grep -qx '  contents: read' <<< \"\$1\" && ! grep -qE ':[[:space:]]*write' <<< \"\$1\"" _ "$WF"
+check "and keeps no credentials after the checkout" grep -qx '          persist-credentials: false' <<< "$WF"
+check "it uses no secrets" bash -c "! grep -qiE 'secrets|token' <<< \"\$1\"" _ "$WF"
+check "never the full Docker runs, never the live check" bash -c "! grep -qE -- '--full|--live' <<< \"\$1\"" _ "$WF"
+check "never the real Claude: nothing installs it, no key" bash -c "! grep -qiE 'claude|anthropic' <<< \"\$1\"" _ "$WF"
+
+scenario "A failing test shows on GitHub"
+# The two steps' own lines, run as GitHub runs a step that names no shell (bash -e), beside a
+# stand-in test-kit.sh
+GHRUN=$TMP/gh-run; mkdir -p "$GHRUN"
+step_run "$W" "Run the kit's tests" > "$GHRUN/tests.sh"
+step_run "$W" "Put the result in the run's summary" > "$GHRUN/summary.sh"
+check "the summary is written even when the tests fail" grep -qx '        if: always()' <<< "$(step "$W" "Put the result in the run's summary")"
+gh_run() { # gh_run <stand-in's lines...>: both steps; prints the test step's exit code
+  printf '%s\n' '#!/usr/bin/env bash' "$@" > "$GHRUN/test-kit.sh"; chmod +x "$GHRUN/test-kit.sh"; rm -f "$GHRUN/summary.md" "$GHRUN/test-kit.log"
+  (cd "$GHRUN" && bash -e tests.sh >/dev/null 2>&1); echo $?
+  (cd "$GHRUN" && GITHUB_STEP_SUMMARY=$GHRUN/summary.md bash -e summary.sh >/dev/null 2>&1)
+}
+rc=$(gh_run 'echo "FAIL [One scenario] its first check"' 'echo "skip: a thing not on this machine"' 'echo "FAIL [Another scenario] a check (and why)"' 'echo "Kit tests: 5 passed, 2 failed."' 'exit 1')
+check "the check fails ($rc)" test "$rc" -ne 0
+check "the summary gives the totals" grep -qx 'Kit tests: 5 passed, 2 failed.' "$GHRUN/summary.md"
+check "and each FAIL line" bash -c "grep -qxF 'FAIL [One scenario] its first check' '$GHRUN/summary.md' && grep -qxF 'FAIL [Another scenario] a check (and why)' '$GHRUN/summary.md'"
+check "as they are, in a code block" awk '/^````$/ { n++ } /^FAIL \[/ && n != 1 { bad = 1 } END { exit bad || n != 2 }' "$GHRUN/summary.md"
+check "and nothing else of the log" bash -c "! grep -q 'skip:' '$GHRUN/summary.md'"
+rc=$(gh_run 'echo "Kit tests: 7 passed, 0 failed."')
+check "a run that passes passes the check ($rc)" test "$rc" -eq 0
+check "with its totals and no FAIL line" bash -c "grep -qx 'Kit tests: 7 passed, 0 failed.' '$GHRUN/summary.md' && ! grep -q 'FAIL' '$GHRUN/summary.md'"
+rc=$(gh_run 'echo "FAIL [One scenario] its first check"' 'exit 143')
+check "a run cut short fails the check ($rc)" test "$rc" -ne 0
+check "and its summary says it stopped before its totals" bash -c "grep -qF 'stopped before its totals' '$GHRUN/summary.md' && grep -qxF 'FAIL [One scenario] its first check' '$GHRUN/summary.md'"
+
+scenario "The heavy runs stay on a machine with Docker and Claude Code"
+check "the README says GitHub runs ./test-kit.sh on every push" has "$KIT/README.md" 'GitHub runs `./test-kit.sh` on every push'
+check "--full and --live only on a machine with Docker and Claude Code" has "$KIT/README.md" '`--full` and `--live` run only on a machine with Docker and Claude Code.'
+check "the kit's CLAUDE.md: look at GitHub's run after a push" has "$KIT/CLAUDE.md" 'gh run list'
+check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'On every push and every pull request, GitHub runs'
 
 # ---------- Docker work with Docker's own skills (tests/stories/docker-skills.feature) ----------
 DJ=$TMP/dock-js DV=$TMP/dock-java
@@ -2512,10 +2730,10 @@ scenario "Live, a request is met with the skill"
 check "the live check gives a real session the request" grep -qF "'Add a Reset button that sets the count back to nothing'" "$KIT/test-kit.sh"
 check "on Haiku, with tools to look and to load a skill, none to change a file" grep -qF -- '--model haiku --max-turns 4 --output-format json --allowedTools "Skill,Read,Glob,Grep"' "$KIT/test-kit.sh"
 check "the script's head says what it shows" grep -qE '^#  .*that a request is met with the story-first-request skill' "$KIT/test-kit.sh"
-check "the script's head gives the cost" grep -qF 'two real Claude Code sessions (Haiku, 15 to 20 cents)' "$KIT/test-kit.sh"
-check "kit CLAUDE.md gives the cost" says "$KIT/CLAUDE.md" 'on Haiku, 15 to 20 cents'
-check "the upgrade check asks before spending it" says "$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md" 'costs 15 to 20 cents'
-check "nobody still says 10 to 15" bash -c "! grep -n '10 to 15 cents' '$KIT/CLAUDE.md' '$KIT/README.md' '$KIT/docs/design.md' '$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md'"
+check "the script's head gives the cost" grep -qF 'two real Claude Code sessions (Haiku, 40 to 50 cents)' "$KIT/test-kit.sh"
+check "kit CLAUDE.md gives the cost" says "$KIT/CLAUDE.md" 'on Haiku, 40 to 50 cents'
+check "the upgrade check asks before spending it" says "$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md" 'costs 40 to 50 cents'
+check "nobody still says 10 to 15, or 15 to 20" bash -c "! grep -nE '(10 to 15|15 to 20) cents' '$KIT/CLAUDE.md' '$KIT/README.md' '$KIT/docs/design.md' '$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md'"
 
 scenario "Work on the kit follows the same loop under the same name"
 KC=$KIT/CLAUDE.md
@@ -2540,6 +2758,232 @@ for f in "$KIT/README.md" "$KIT/docs/design.md"; do
 done
 check "the built design document says it" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'story-first-request'
 check "the README's table of the template lists the skill" grep -qF '| `.claude/skills/story-first-request/` |' "$KIT/README.md"
+
+# ---------- Tasks a headless worker can't do, and brief reports (tests/stories/session-tasks.feature) ----------
+# A published plan: "hooks" owns a file under .claude/, the others own ordinary files.
+plan_session='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"issues":{"repo":"david/shop","tracking":9},"tasks":[
+ {"id":"hooks","title":"Score hook","owns":[".claude/hooks/score.sh"],"reads":[],"after":[],"prompt":"Add the score hook","issue":7},
+ {"id":"board","title":"Board","owns":["js/board.js"],"reads":[],"after":[],"prompt":"Write js/board.js","issue":8},
+ {"id":"notes","title":"Notes","owns":["notes.txt"],"reads":[],"after":[],"prompt":"Write notes.txt","issue":10},
+ {"id":"art","title":"Art","owns":["art.txt"],"reads":[],"after":["hooks"],"prompt":"Write art.txt","issue":11}]}'
+worker_ran() { grep -qE "^[^ ]+ [^ ]+  $1 " "$FAKE/log" 2>/dev/null; }   # a worker (not a reviewer) on task $1
+# what was posted on issue $1, byte for byte: a comment split inside a character must still show
+comment_on() { grep -a "^issue comment $1 " "$GHLOG" | cut -f2- | LC_ALL=C sed 's/\\n/\n/g'; }
+contains() { case $1 in *"$2"*) return 0 ;; esac; return 1; }
+
+scenario "The planner keeps those files in a task of their own"
+P=$TMP/shop/.claude/agents/planner.md
+check "a task of their own" has "$P" "**Files a headless worker can't write go in a task of their own.**"
+check "everything under .claude/" has "$P" 'headless worker anything under `.claude/`'
+check "and .mcp.json" has "$P" '`.mcp.json`, so the swarm can'"'"'t do a task that owns them'
+check "a task that owns nothing else" has "$P" "owns nothing else"
+check "the spec says it is done in the session" has "$P" "that it is done in the session"
+
+scenario "swarm.sh leaves such a task to the session"
+D=$(PTYPE=js newproj session <<< "$plan_session")
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "exits 0 ($out)" test $rc -eq 0
+check "a worker for board" grep -qE '^done +board ' <<< "$out"
+check "none for hooks" bash -c "! grep -qE '^[^ ]+ [^ ]+  hooks ' '$FAKE/log' && ! git -C '$D' show-ref -q refs/heads/swarm/hooks"
+check "it says why, and the command for the session" grep -qxF "session: hooks owns .claude/hooks/score.sh, which Claude Code won't let a headless worker write. Do it in the main session: ./swarm.sh --session docs/plans/feature.json hooks" <<< "$out"
+check "a task after it waits for it" grep -q 'waiting: art (after hooks)' <<< "$out"
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json hooks 2>&1)
+check "the same when it is named" grep -qF "session: hooks owns .claude/hooks/score.sh, which Claude Code won't let" <<< "$out"
+check "and still no worker" bash -c "! grep -qE '^[^ ]+ [^ ]+  hooks ' '$FAKE/log'"
+out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json hooks 2>&1); rc=$?
+check "--best-of refuses it ($rc)" bash -c "test $rc -ne 0 && grep -qF 'so no worker can race it' <<< \"\$1\"" _ "$out"
+jq '.tasks += [{"id":"scorer","owns":[".mcp.json",".claude/agents/scorer.md","js/score.js"],"prompt":"Add the scorer"}]' "$D/docs/plans/feature.json" > "$D/docs/plans/scorer.json"
+out=$(cd "$D" && ./swarm.sh docs/plans/scorer.json scorer 2>&1)
+check ".mcp.json too, each such file named" grep -qF "session: scorer owns .mcp.json, .claude/agents/scorer.md, which Claude Code won't let" <<< "$out"
+
+scenario "The session takes a task with one command"
+D=$(PTYPE=js newproj sessiontake <<< "$plan_session")
+(cd "$D" && ./swarm.sh docs/plans/feature.json board >/dev/null 2>&1)
+ghreset
+out=$(cd "$D" && ./swarm.sh --session docs/plans/feature.json hooks 2>&1); rc=$?
+check "exits 0 ($out)" test $rc -eq 0
+check "its worktree, on swarm/hooks" test "$(git -C "$D-swarm-hooks" branch --show-current 2>/dev/null)" = swarm/hooks
+check "from the task branch" test "$(git -C "$D" rev-parse swarm/hooks)" = "$(git -C "$D" rev-parse feature)"
+check "the task claimed there" grep -q 'Claimed: task hooks of docs/plans/feature.json' <<< "$(cd "$D-swarm-hooks" && .claude/own-task.sh 2>&1)"
+check "no worker starts" bash -c "! grep -qE '^[^ ]+ [^ ]+  hooks ' '$FAKE/log'"
+check "it says what comes next" grep -qxF "Next: do the task in $D-swarm-hooks, commit there, then ./review-swarm.sh docs/plans/feature.json hooks" <<< "$out"
+check "the issue hears it started in the session" contains "$(comment_on 7)" 'Started in the main session, on branch `swarm/hooks` (local worktree, not pushed)'
+check "and why" contains "$(comment_on 7)" "(it owns .claude/hooks/score.sh, which Claude Code won't let a headless worker write)"
+out=$(cd "$D" && ./swarm.sh --session docs/plans/feature.json art 2>&1); rc=$?
+check "a task still waiting is refused, naming what it waits for ($rc)" bash -c "test $rc -ne 0 && grep -qF 'art waits for: hooks.' <<< \"\$1\"" _ "$out"
+check "and gets no branch" bash -c "! git -C '$D' show-ref -q refs/heads/swarm/art"
+out=$(cd "$D" && ./swarm.sh --session docs/plans/feature.json hooks 2>&1); rc=$?
+check "a task is set up once" bash -c "test $rc -ne 0 && grep -qF 'hooks already has branch swarm/hooks' <<< \"\$1\"" _ "$out"
+
+scenario "review-swarm.sh gives a session task's rejection back to the session"
+mkdir -p "$D-swarm-hooks/.claude/hooks"; printf '#!/usr/bin/env bash\necho score\n' > "$D-swarm-hooks/.claude/hooks/score.sh"
+git -C "$D-swarm-hooks" add .claude/hooks/score.sh && git -C "$D-swarm-hooks" commit -qm "Score hook"
+echo reject-once > "$FAKE/review-hooks"
+ghreset
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json hooks 2>&1); rc=$?
+check "the reviewer rejects it" grep -qF 'rejected (1): hooks - out.txt:1 - say hello properly' <<< "$out"
+check "no headless worker is started to rework it" bash -c "! grep -q '^rework: hooks' <<< \"\$1\" && ! grep -qE '^[^ ]+ [^ ]+  hooks ' '$FAKE/log'" _ "$out"
+check "the reasons, and what to do" grep -qxF "back to the session: fix swarm/hooks in $D-swarm-hooks, commit, and run ./review-swarm.sh docs/plans/feature.json hooks again (reasons: tests/out/swarm/hooks.review)" <<< "$out"
+check "on its issue: the reasons" contains "$(comment_on 7)" 'Review round 1 of `swarm/hooks`: **rejected**.'
+check "and what to do" contains "$(comment_on 7)" "It goes back to the main session, which made the branch: fix it in its worktree, commit, and run review-swarm.sh again."
+check "the branch stays" git -C "$D" show-ref -q refs/heads/swarm/hooks
+check "and its worktree" test -d "$D-swarm-hooks"
+check "a branch left, so it exits non-zero ($rc)" test $rc -ne 0
+# a branch the session made by hand for an ordinary task, whose merge breaks the tests
+git -C "$D" worktree add -q -b swarm/notes "$D-swarm-notes" feature
+echo "FAIL: a note the tests refuse" > "$D-swarm-notes/notes.txt"
+git -C "$D-swarm-notes" add notes.txt && git -C "$D-swarm-notes" commit -qm "Notes"
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json notes 2>&1)
+check "the same for any branch no headless worker made" grep -qF "back to the session: fix swarm/notes in $D-swarm-notes, commit" <<< "$out"
+check "with no worker" bash -c "! grep -qE '^[^ ]+ [^ ]+  notes ' '$FAKE/log'"
+check "after its merge ran the full tests, which failed" grep -q 'full tests failed' "$D/tests/out/swarm/notes.review"
+printf 'echo louder\n' >> "$D-swarm-hooks/.claude/hooks/score.sh"; git -C "$D-swarm-hooks" commit -qam "Score hook, louder"
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json hooks 2>&1); rc=$?
+check "approved, it merges like any other task ($out)" bash -c "test $rc -eq 0 && grep -qx 'merged: hooks into feature' <<< \"\$1\"" _ "$out"
+check "its merge commit closes its issue" bash -c "git -C '$D' log -1 --format=%B --grep='^Swarm merge: hooks$' feature | grep -qx 'Closes #7'"
+check "its branch and worktree go" bash -c "! git -C '$D' show-ref -q refs/heads/swarm/hooks && test ! -d '$D-swarm-hooks'"
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json art 2>&1)
+check "and the task after it starts" grep -qE '^done +art ' <<< "$out"
+
+scenario "Workers report in 600 characters or fewer"
+plan_reports='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"issues":{"repo":"david/shop","tracking":20},"tasks":[
+ {"id":"short","owns":["short.txt"],"prompt":"Write short.txt","issue":21},
+ {"id":"long","owns":["long.txt"],"prompt":"Write long.txt","issue":22},
+ {"id":"line","owns":["line.txt"],"prompt":"Write line.txt","issue":23}]}'
+D=$(PTYPE=js newproj reports <<< "$plan_reports"); ghreset
+printf 'DONE\nCommit: abc1234\nTests: the quick run passed — 12 of 12' > "$FAKE/report-short"
+# 62 bytes of whole lines, then a line whose dash starts at byte 600: a cut by bytes splits it
+printf 'DONE\nCommit: abc1234\nTests: the quick run passed — 12 of 12\nNote: %s— the end of the note.\nLast line.' "$(printf '%531s' '' | tr ' ' x)" > "$FAKE/report-long"
+printf 'DONE %s' "$(printf 'wörd %.0s' $(seq 1 150))" > "$FAKE/report-line"
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+check "the brief asks for a last report of at most 600 characters" grep -qF 'Keep your last report (DONE or STOPPED, the commit, and the tests you ran with their result) to 600 characters at most' "$FAKE/log"
+check "a report that fits is posted whole" contains "$(comment_on 21)" $'> DONE\n> Commit: abc1234\n> Tests: the quick run passed — 12 of 12\n\n<sub>'
+check "and is not marked as cut" bash -c "! grep -q 'cut at 600' <<< \"\$1\"" _ "$(comment_on 21)"
+
+scenario "A longer report is cut after a whole line, and says so"
+L=$(comment_on 22)
+check "the whole lines that fit, then the note" contains "$L" $'> DONE\n> Commit: abc1234\n> Tests: the quick run passed — 12 of 12\n> (cut at 600 characters: all of it is in tests/out/swarm/long.json)'
+check "and nothing of the lines that do not fit" bash -c "! grep -qE 'Note: x|Last line' <<< \"\$1\"" _ "$L"
+check "never cut inside a character" bash -c "iconv -f UTF-8 -t UTF-8 <<< \"\$1\" >/dev/null" _ "$L"
+check "all of it is in tests/out/swarm/long.json" test "$(jq -r .result "$D/tests/out/swarm/long.json")" = "$(cat "$FAKE/report-long")"
+kept=$(comment_on 23 | sed -n 's/^> DONE /DONE /p')
+check "one long line is cut after a word, within 600 characters" bash -c "test \$(jq -Rr length <<< \"\$1\") -le 600 && [[ \$1 == *wörd ]]" _ "$kept"
+check "and says so too" contains "$(comment_on 23)" '> (cut at 600 characters: all of it is in tests/out/swarm/line.json)'
+
+# ---------- A fallback model (tests/stories/model-fallback.feature) ----------
+# A published plan with one task, "board". $FAKE/limit-<family> makes the stand-in claude answer
+# as Claude Code does for a used-up usage limit (it resets at the time the file holds).
+plan_fb='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"issues":{"repo":"david/shop","tracking":9},"tasks":[
+ {"id":"board","title":"Board","owns":["js/board.js"],"reads":[],"after":[],"prompt":"Write js/board.js","issue":8}]}'
+runs_of() { grep -E "^[^ ]+ [^ ]+ $1 board " "$FAKE/log" | awk '{ print $2 }' | paste -sd' ' -; } # models, in order: runs_of "" (workers) or runs_of review
+limit() { for f in "$@"; do echo 3am > "$FAKE/limit-$f"; done; }
+unlimit() { rm -f "$FAKE"/limit-*; }
+LIMIT_MSG() { echo "You've hit your $1 limit · resets 3am (America/Denver). Switch to another model to continue."; }
+FB_JS=$TMP/fb-js FB_JAVA=$TMP/fb-java
+init --type js "$FB_JS" "Fb Js" >/dev/null 2>&1; init --type java "$FB_JAVA" "Fb Java" >/dev/null 2>&1
+O=$FB_JS/.claude/orchestra.md
+
+scenario "New projects fall back by themselves when a model is busy"
+for t in js java; do
+  S=$TMP/fb-$t/.claude/settings.json
+  check "$t: valid JSON" jq -e . "$S"
+  check "$t: Claude Code's fallback chain is opus, then sonnet" jq -e '.fallbackModel == ["opus", "sonnet"]' "$S"
+done
+check "the orchestra says what that chain covers" says "$O" 'Claude Code'"'"'s own fallback (`fallbackModel` in `.claude/settings.json`: opus, then sonnet) takes over by itself when a model is busy or unavailable'
+check "and what it doesn't" says "$O" 'but not when a limit is used up'
+
+scenario "The session starts a subagent again on the next model down"
+check "the orchestra's rule for a subagent a usage limit stopped" says "$O" '**When a usage limit stops a subagent**'
+check "the message it ends with" says "$O" 'You'"'"'ve hit your Fable limit · resets 3am'
+check "start it again with the Agent tool's model one step down" says "$O" 'start it again with the Agent tool'"'"'s `model` one step down: fable → opus → sonnet → haiku'
+check "tell the owner which model did the job, and when the limit resets" says "$O" 'Tell the owner which model did the job and when the limit resets.'
+check "further down when that one is at its limit too" says "$O" 'If that model is at its limit too, go one further down'
+check "past haiku, stop and say when to try again" says "$O" 'when haiku'"'"'s is used up as well, stop and tell the owner when to try again'
+ladder=$(flat "$O" | grep -oE 'one step down: [a-z]+( → [a-z]+)+' | head -n1 | sed 's/^one step down: //; s/ → / /g')
+lib=$(cd "$FB_JS" && env -u FALLBACK_MODELS bash -c 'HERE=$PWD; . .claude/swarm-lib.sh; echo "$FALLBACK_MODELS"')
+check "the scripts step down the same list ($lib)" test "$lib" = "$ladder"
+check "the orchestra names the setting" says "$O" '`FALLBACK_MODELS="fable opus sonnet haiku"` (one step down when a usage limit stops a run)'
+for f in "$FB_JS"/.claude/agents/*.md; do
+  m=$(field "$f" model); fam=${m#claude-}; fam=${fam%%-*}
+  check "$(basename "$f" .md)'s model ($m) is on the way down" grep -qw "$fam" <<< "$lib"
+done
+
+scenario "swarm.sh runs a worker again on the next model down"
+D=$(PTYPE=js newproj fbswarm <<< "$plan_fb"); ghreset; limit sonnet
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "exits 0 ($out)" test $rc -eq 0
+check "the worker ran on the implementer's model, then on haiku ($(runs_of ""))" test "$(runs_of "")" = "claude-sonnet-5-5 haiku"
+check "haiku did the work" grep -qx 'hello from board (haiku)' "$D-swarm-board/js/board.js"
+check "the script says why" grep -qxF "board: claude-sonnet-5-5 is at its usage limit ($(LIMIT_MSG Sonnet)); running it again on haiku" <<< "$out"
+check "and which model did the work" grep -qE '^done +board +\(\$0\.0125\)  on haiku: claude-sonnet-5-5 is at its usage limit$' <<< "$out"
+check "the issue's comment names the model that did the work" contains "$(comment_on 8)" 'Worker on `swarm/board`: **done** ($0.0125), on haiku: claude-sonnet-5-5 is at its usage limit.'
+check "the model is noted beside the result" test "$(cat "$D/tests/out/swarm/board.model")" = haiku
+D=$(PTYPE=js newproj fbrace <<< "$plan_fb"); limit sonnet
+out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json board 2>&1)
+check "a race's worker steps down too" grep -qE "^[^ ]+ haiku  board $D-swarm-board-claude-sonnet-5-5 " "$FAKE/log"
+check "the other racer runs on its own model" grep -qE "^[^ ]+ claude-opus-5-5  board $D-swarm-board-claude-opus-5-5 " "$FAKE/log"
+D=$(PTYPE=js newproj fbrework <<< "$plan_fb")
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+echo reject-once > "$FAKE/review-board"; limit sonnet
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "a rework steps down too" grep -qE "^[^ ]+ haiku  board $D-swarm-board .*rejected at review" "$FAKE/log"
+check "and the rework merges" grep -qxF "Swarm merge: board" <<< "$(git -C "$D" log --format=%s)"
+
+scenario "review-swarm.sh reviews on the next model down"
+D=$(PTYPE=js newproj fbreview <<< "$plan_fb")
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+limit fable
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "the review ran on the reviewer's model, then on opus ($(runs_of review))" test "$(runs_of review)" = "claude-fable-5-2 opus"
+check "the script says why" grep -qxF "board: claude-fable-5-2 is at its usage limit ($(LIMIT_MSG Fable)); running it again on opus" <<< "$out"
+check "opus's verdict counts: it merged ($out)" grep -qxF "Swarm merge: board" <<< "$(git -C "$D" log --format=%s)"
+
+scenario "A used-up limit is never a rejection"
+# A worker: every model on the way down at its limit
+D=$(PTYPE=js newproj fblimited <<< "$plan_fb"); ghreset; limit sonnet haiku
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "swarm.sh exits 0 ($rc)" test $rc -eq 0
+check "the worker tried each model on the way down ($(runs_of ""))" test "$(runs_of "")" = "claude-sonnet-5-5 haiku"
+check "it is not counted as failed: limited" grep -qE '^limited +board +\(\$0\.0000\)  every model from claude-sonnet-5-5 down is at its usage limit' <<< "$out"
+check "with Claude Code's message, and when the limit resets" grep -qF "$(LIMIT_MSG Haiku)" <<< "$(grep -E '^limited +board' <<< "$out")"
+check "and to run it again then" grep -qF "Run ./swarm.sh docs/plans/feature.json board again once the limit resets: its branch swarm/board and worktree wait for it." <<< "$out"
+check "the branch and its worktree stay" bash -c "git -C '$D' show-ref -q refs/heads/swarm/board && test -d '$D-swarm-board'"
+check "the issue hears limited, not failed" contains "$(comment_on 8)" 'Worker on `swarm/board`: **limited** ($0.0000), every model from claude-sonnet-5-5 down is at its usage limit'
+check "nothing for review-swarm.sh to rework" bash -c "! grep -q 'rework' <<< \"\$1\"" _ "$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)"
+unlimit
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1)
+check "run again once it resets, it starts the worker again" grep -qxF "board: its last worker was stopped by a usage limit; starting it again" <<< "$out"
+check "in the same worktree, and it finishes" grep -qE '^done +board ' <<< "$out"
+# The reviewer: every model on the way down at its limit
+D=$(PTYPE=js newproj fbnoreview <<< "$plan_fb")
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+ghreset; : > "$FAKE/log"; limit fable opus sonnet haiku
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "the review tried each model on the way down ($(runs_of review))" test "$(runs_of review)" = "claude-fable-5-2 opus sonnet haiku"
+check "not rejected" bash -c "! grep -q 'rejected' <<< \"\$1\" && ! grep -q 'rejected' '$GHLOG'" _ "$out"
+check "no worker reworks it" test -z "$(runs_of "")"
+check "it says so, with when the limit resets, and to run it again then" grep -qF "waiting: board was not reviewed: every model from claude-fable-5-2 down is at its usage limit ($(LIMIT_MSG Haiku)). Run ./review-swarm.sh docs/plans/feature.json board again once the limit resets; swarm/board stays in $D-swarm-board." <<< "$out"
+check "the branch and its worktree stay" bash -c "git -C '$D' show-ref -q refs/heads/swarm/board && test -d '$D-swarm-board'"
+check "nothing merged" bash -c "! git -C '$D' log --format=%s | grep -q 'Swarm merge: board'"
+unlimit
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "run again once it resets, it reviews and merges" grep -qxF "Swarm merge: board" <<< "$(git -C "$D" log --format=%s)"
+# A rework that every model's limit stops: the rejection stands, and the branch waits
+D=$(PTYPE=js newproj fbnorework <<< "$plan_fb")
+(cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+echo reject-once > "$FAKE/review-board"; limit sonnet haiku
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "a rework every limit stops says so" grep -qF "waiting: board's rework never ran: every model from claude-sonnet-5-5 down is at its usage limit" <<< "$out"
+check "and the branch waits, not left for the owner" bash -c "test -d '$D-swarm-board' && ! grep -q 'left for the owner' <<< \"\$1\"" _ "$out"
+
+scenario "The live check carries on past a used-up limit"
+# the live session's own command line, and its own echo (not these checks' quotes of them)
+live_cmd=$(grep -E '^ +\(cd "\$P" && PROBE_DIR=\$L timeout 600 ' "$KIT/test-kit.sh")
+check "its session starts a stopped subagent again one model down, as the orchestra says" grep -qF 'If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says' <<< "$live_cmd"
+check "and test-kit names the models that ran" grep -qE '^ +echo "live: the models that ran: ' "$KIT/test-kit.sh"
+check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'one model down'
+check "the README says so" says "$KIT/README.md" 'one model down'
+unlimit
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
