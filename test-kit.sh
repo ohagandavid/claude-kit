@@ -2999,7 +2999,7 @@ plan_posted='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"
 never_posted() { ! grep -qF -- "$1" "$GHLOG"; }   # since the last ghreset
 
 scenario "A plan given by its full path is named from the top folder"
-PO=$(newproj posted/shop <<< "$plan_posted"); ghreset
+PO=$(PTYPE=js newproj posted/shop <<< "$plan_posted"); ghreset
 # the tracking issue takes its title from the story's Feature line, which the plan check does not read
 printf 'Feature: Keep score as %s/old-shop does\n  Prose.\n' "$TMP/posted" > "$PO/tests/stories/feature.feature"
 git -C "$PO" add -A && git -C "$PO" commit -qm story
