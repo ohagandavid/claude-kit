@@ -15,16 +15,20 @@ new type is, how it is tested, and what its placeholder app does. After the owne
    `**Project type: <Name>**` near the top, the request workflow, the test commands, the
    type's rules and review checklist, what an artifact leaves out (if it has one), what
    each agent's job means here, and last `## <n>. The orchestra` with `@.claude/orchestra.md`.
+   Its section on testing keeps the four Context7 points (look an API up, what a lookup
+   sends, switching it off, being without it), with the type's own libraries, the file that
+   pins them, and where they are installed.
 3. **`.claude/agents/designer.md`**: the type's designer (`isolation: worktree`, claims its
-   task first, like the implementer). The other agents come from `template/common/`
-   unchanged; don't copy them.
+   task first, like the implementer), with Context7's tools on its `tools:` line as in js's
+   and java's. The other agents come from `template/common/` unchanged; don't copy them.
 4. **`.claude/settings.json`**: start from java's. Allow the type's test and build commands,
    `.claude/own-task.sh`, `.claude/hooks/status.sh`, the swarm scripts and local git; keep
    the same ask and deny lists (push: ask only if a push deploys, otherwise deny); keep
    every hook (`own-files.sh`, `own-commit.sh` and `agent-bash.sh` on Bash, `commit-first.sh`
    on Stop and SubagentStop, `status.sh` on SessionStart), `"worktree": {"baseRef": "head"}`
    (without it a subagent's worktree starts from the remote's main and lacks the plan), and
-   `enabledMcpjsonServers` if it has `.mcp.json`. Keep Docker's skills too: the
+   `enabledMcpjsonServers` naming each server in its `.mcp.json`, with `mcp__context7__*` in
+   the allow list, so a lookup asks nothing. Keep Docker's skills too: the
    marketplace `docker` under `extraKnownMarketplaces`, `docker-skills@docker` under
    `enabledPlugins`, and the Docker commands in the ask list.
    A type-only hook goes in `template/<type>/.claude/hooks/`, like js's `js-syntax.sh` and
@@ -43,7 +47,9 @@ new type is, how it is tested, and what its placeholder app does. After the owne
    check that every unit of code has its test, a "Unit tests" section in its `CLAUDE.md`,
    and `{{coverage}}` in its design doc; its failures in
    `tests/out/fails.txt` if it can, which `status.sh` and `test-runner` read.
-7. **`.mcp.json`** if a browser or other MCP server helps: pinned version, headless.
+7. **`.mcp.json`**: Context7 (`@upstash/context7-mcp`), at the version the other types pin
+   (`test-kit.sh` fails when they differ), and a browser or other MCP server if it helps:
+   pinned version, headless.
 8. **`test-kit.sh`**: a scenario that makes a project of the type and checks its files,
    placeholders, settings (the hooks included) and env; extend "env and checklist are all
    that differ in .claude/" if the type adds its own `.claude/` file. `--full` picks the new

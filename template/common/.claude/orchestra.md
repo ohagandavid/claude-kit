@@ -128,6 +128,12 @@ the unit tests with the code), then `test-runner` and `reviewer`.
   Skill tool. Nobody cleans Docker up to get past a failure: a Docker command that deletes
   asks the owner first (the settings), and the `test-runner` reports a Docker that is full or
   stuck and removes nothing.
+- **Library docs with Context7.** `planner`, `unit-tester`, `implementer` and `designer`, the
+  agents that write against a library, have Context7's tools on their `tools:` line, and look
+  an API up before they guess at it (CLAUDE.md, section 2); a headless swarm worker may too.
+  An agent with a `tools:` line gets nothing that is not on it, so an MCP server it needs is
+  named there: `mcp__context7__*` is the project's own server, `mcp__Context7__*` the owner's
+  connector, in a cloud session. The other agents write against no library and go without.
 - **Subagent worktrees start from here.** The settings (`worktree.baseRef: "head"`) start a
   `unit-tester`'s, `implementer`'s or `designer`'s worktree from the session's last commit, so it has the story
   and the plan whether or not they were pushed. Commit the plan before you start one.

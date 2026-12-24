@@ -7,12 +7,14 @@
 #   ./test-kit.sh --no-gradle the same without those Gradle runs (a few seconds)
 #   ./test-kit.sh --full      also make a project of each type and run its full Docker test run,
 #                             run two Java worktrees' Docker tests at once from an empty Gradle
-#                             cache, and have each type's Playwright MCP server open a page
-#                             (fetching its browser, about 170 MB, if this machine lacks it)
+#                             cache, have each type's Playwright MCP server open a page
+#                             (fetching its browser, about 170 MB, if this machine lacks it), and
+#                             start each type's Context7 server
 #   ./test-kit.sh --live      also run two real Claude Code sessions (Haiku, 40 to 50 cents) in
 #                             scratch projects, to check what only the real thing can show:
 #                             where a subagent's worktree starts, what the hooks are sent,
 #                             that an agent can load one of Docker's skills (on a machine with them),
+#                             that one can look a library up with Context7 (on a machine that reaches it),
 #                             and that a request is met with the story-first-request skill
 # Exit code 0 = all passed.
 set -u
@@ -27,6 +29,20 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL [$SCENARIO] $*"; }
 check() { local what=$1; shift; if "$@" >/dev/null 2>&1; then ok; else bad "$what"; fi; }
 has() { grep -qF -- "$2" "$1"; }
 init() { "$KIT/init.sh" "$@" </dev/null; }
+# c7_tools <project>: starts the Context7 server as the project's .mcp.json says and prints the
+# names of the tools it lists. It waits for the answer, a minute at most (npx may have to fetch
+# the server first), and lets the server go as soon as it has it.
+c7_tools() {
+  local out i cmd
+  mkdir -p "$TMP/c7"; out=$TMP/c7/$(basename "$1").json; : > "$out"
+  mapfile -t cmd < <(jq -r '.mcpServers.context7 | .command, .args[]' "$1/.mcp.json")
+  { printf '%s\n' \
+      '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"kit-test","version":"0"}}}' \
+      '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+    for i in $(seq 120); do grep -q '"id":2' "$out" && break; sleep 0.5; done
+  } | (cd "$TMP/c7" && timeout 70 "${cmd[@]}" 2> "$out.err") > "$out"
+  jq -r 'select(.id == 2) | .result.tools[].name' "$out" 2>/dev/null | tr '\n' ' '
+}
 # What status.sh tells the session the owner talks to (tests/stories/story-first-request.feature)
 REQUEST_LINE="Every request from the owner (feature, change or fix) runs through /story-first-request: the story and the owner's OK before any code."
 FULL= GRADLE=1 LIVE=
@@ -499,7 +515,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback|context7)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -1216,7 +1232,9 @@ exit 0
 EOF
   chmod +x "$P/.claude/hooks/probe.sh"
   probe='{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/probe.sh"}]}'
-  jq --argjson p "$probe" '.hooks.PreToolUse += [$p] | .hooks.PostToolUse = ((.hooks.PostToolUse // []) + [$p]) | .hooks.SubagentStop += [$p]' \
+  # PostToolUseFailure: a tool that ran and failed. PermissionRequest: one Claude Code would ask
+  # about, which in a headless session is a refusal.
+  jq --argjson p "$probe" '.hooks.PreToolUse += [$p] | .hooks.PostToolUse = ((.hooks.PostToolUse // []) + [$p]) | .hooks.SubagentStop += [$p] | .hooks.PostToolUseFailure = [$p] | .hooks.PermissionRequest = [$p]' \
     "$P/.claude/settings.json" > "$L/s.json" && cp "$L/s.json" "$P/.claude/settings.json"
   (cd "$P" && git add -A && git commit -qm start && git init -q --bare "$L/remote.git" && git remote add origin "$L/remote.git" \
     && git push -q -u origin main && git remote set-head origin main && git switch -qc feature) >/dev/null 2>&1
@@ -1230,12 +1248,22 @@ EOF
   if "$REAL_CLAUDE" plugin list --json 2>/dev/null | jq -e 'any(.[]; (.id | startswith("docker-skills@")) and .enabled)' >/dev/null 2>&1; then
     SKILL_STEP='   and then use the Skill tool, with the skill named exactly docker-skills:docker-build-strategies, and say in one line whether it loaded'
   fi
+  # Context7 (tests/stories/context7.feature): where this machine reaches its service, the
+  # implementer is also asked to look up a library the project uses. The server is started once
+  # here first, so npx has it by the time the session wants it.
+  C7_STEP= C7_SKIP=
+  if curl -sS -m 10 -o /dev/null https://context7.com 2> "$L/reach.txt"; then
+    c7_tools "$P" > /dev/null
+    C7_STEP='   and then call the tool mcp__context7__resolve-library-id with the libraryName jsdom and the query: how to make a page from a string of HTML, and say in one line whether it answered, was refused or is not among your tools'
+  else
+    C7_SKIP="this machine cannot reach context7.com ($(tr '\n' ' ' < "$L/reach.txt" | head -c 200))"
+  fi
   echo "live: one real Claude Code session on Haiku (a minute or two)..."
   # The scratch folder was never trusted, so the project's own allow rules don't apply to a
   # headless run: the few commands the two subagents need are allowed here instead.
-  (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim. If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says, and say which model it ran on.' \
+  (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP$C7_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim. If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says, and say which model it ran on.' \
     --model haiku --max-turns 14 --output-format json \
-    --allowedTools "Agent,Skill,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/result.json" 2> "$L/err.txt")
+    --allowedTools "Agent,Skill,mcp__context7__*,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/result.json" 2> "$L/err.txt")
   G=$L/probe.log; touch "$G"
   sent() { jq -c "select($1)" "$G" 2>/dev/null; }
   # live <what> <test...>: a check that, when it fails, prints what Claude Code really sent
@@ -1274,6 +1302,18 @@ EOF
     live "and the skill loaded" test -n "$(sent '.e == "PostToolUse" and .agent_type == "implementer" and .tool == "Skill" and (.skill // "" | test("docker-build-strategies"))')"
   else
     echo "skip: live: this machine has no docker-skills plugin (claude plugin list), so no agent was asked to load a Docker skill. Get it with: claude plugin marketplace add docker/skills && claude plugin install docker-skills@docker"
+  fi
+
+  scenario "The live check shows a real implementer looking something up"
+  if [ -n "$C7_STEP" ]; then
+    looked() { sent ".e == \"$1\" and .agent_type == \"implementer\" and (.tool // \"\" | startswith(\"mcp__context7__\"))"; }
+    live "the implementer asked Context7 about a library" test -n "$(looked PreToolUse)"
+    live "the lookup ran: it was not refused" test -n "$(looked PostToolUse)$(looked PostToolUseFailure)"
+    live "and nobody would have been asked" test -z "$(looked PermissionRequest)"
+    if [ -n "$(looked PostToolUse)" ]; then echo "live: Context7 answered the implementer's lookup."
+    else echo "live: Context7 did not answer the implementer's lookup (its service said no, or could not be reached from the server)."; fi
+  else
+    echo "skip: live: $C7_SKIP, so no agent was asked to look a library up. The rest of the live check is as before."
   fi
   echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
   # tests/stories/model-fallback.feature: a subagent that a usage limit stopped was started
@@ -1565,32 +1605,26 @@ check "compares with the newest published" has "$UC" 'npm view @playwright/mcp v
 check "never changes the pin" has "$UC" "never change the pin"
 
 # ---------- 6. library docs for Java agents
+# Both types have Context7 since tests/stories/context7.feature, which also replaced what this
+# story said a lookup sends and how to switch it off; that story has its own section, below.
 scenario "Java agents can look up the pinned libraries"
 check "the Context7 server, pinned" jq -e '.mcpServers.context7 | .command == "npx" and (.args[0] | test("^@upstash/context7-mcp@[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$J6/.mcp.json"
 check "enabled in the settings" jq -e '.enabledMcpjsonServers | index("context7")' "$J6/.claude/settings.json"
-check "js projects do not get it" bash -c "! grep -q context7 '$TMP/six-js/.mcp.json' '$TMP/six-js/.claude/settings.json'"
 check "CLAUDE.md: look it up before guessing" has "$J6/CLAUDE.md" "**Look an API up before you guess at it.**"
 check "for the pinned versions" grep -q 'the version `build.gradle.kts` pins' "$J6/CLAUDE.md"
 
 scenario "What leaves the machine is said"
-check "CLAUDE.md says what is sent" grep -q "sends the library's name and your question" "$J6/CLAUDE.md"
-check "and what is not" grep -q "nothing of this project's code" "$J6/CLAUDE.md"
-check "and how to switch it off" has "$J6/CLAUDE.md" 'out of `enabledMcpjsonServers`'
-check "the README says so too" grep -q "Context7's service" "$KIT/README.md"
+check "CLAUDE.md says what is sent" grep -q "Context7's service gets the library's name and your question" "$J6/CLAUDE.md"
+check "and how to switch it off" grep -q 'Switching Context7 off' "$J6/CLAUDE.md"
+check "the README says so too" grep -q "Context7's service gets the library's name and the question" "$KIT/README.md"
 
 scenario "The kit proves the server answers"
 if [ -z "$FULL" ]; then
   echo "skip: starting the Context7 server needs --full"
 else
-  mkdir -p "$TMP/c7"
-  mapfile -t c7 < <(jq -r '.mcpServers.context7.args[]' "$J6/.mcp.json")
-  tools=$({ printf '%s\n' \
-      '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"kit-test","version":"0"}}}' \
-      '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-    sleep 15; } | (cd "$TMP/c7" && timeout 60 "$(jq -r '.mcpServers.context7.command' "$J6/.mcp.json")" "${c7[@]}" 2>"$TMP/c7/err.txt") \
-    | jq -r 'select(.id == 2) | .result.tools[].name' | tr '\n' ' ')
-  check "it lists its tools ($tools$(head -c 200 "$TMP/c7/err.txt" | tr '\n' ' '))" grep -q 'query-docs' <<< "$tools"
-  check "one to find a library" grep -q 'resolve-library-id' <<< "$tools"
+  C7_JAVA=$(c7_tools "$J6")
+  check "it lists its tools ($C7_JAVA$(head -c 200 "$TMP/c7/$(basename "$J6").json.err" | tr '\n' ' '))" grep -q 'query-docs' <<< "$C7_JAVA"
+  check "one to find a library" grep -q 'resolve-library-id' <<< "$C7_JAVA"
 fi
 
 # ---------- The code has a plan (tests/stories/code-plan.feature) ----------
@@ -2984,6 +3018,127 @@ check "and test-kit names the models that ran" grep -qE '^ +echo "live: the mode
 check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'one model down'
 check "the README says so" says "$KIT/README.md" 'one model down'
 unlimit
+
+# ---------- Library docs with Context7, for both types (tests/stories/context7.feature) ----------
+CJ=$TMP/look-js CV=$TMP/look-java
+init --type js "$CJ" "Look Js" >/dev/null 2>&1; init --type java "$CV" "Look Java" >/dev/null 2>&1
+c7_pin() { jq -r '.mcpServers.context7.args[]' "$1/.mcp.json" | grep '^@upstash/context7-mcp'; }
+section2() { awk '/^## 2\. /{on=1; next} /^## /{on=0} on' "$1/CLAUDE.md" | tr '\n' ' ' | tr -s ' '; } # as one line
+
+scenario "A js project can look its libraries up too"
+check ".mcp.json starts the Context7 server" jq -e '.mcpServers.context7 | .command == "npx" and (.args | length == 1)' "$CJ/.mcp.json"
+check "at one exact version ($(c7_pin "$CJ"))" grep -qE '^@upstash/context7-mcp@[0-9]+\.[0-9]+\.[0-9]+$' <<< "$(c7_pin "$CJ")"
+check "the same as a Java project's ($(c7_pin "$CV"))" test "$(c7_pin "$CJ")" = "$(c7_pin "$CV")"
+check "beside Playwright's server" jq -e '.mcpServers | keys == ["context7", "playwright"]' "$CJ/.mcp.json"
+check "the settings enable both" jq -e '.enabledMcpjsonServers == ["playwright", "context7"]' "$CJ/.claude/settings.json"
+sec=$(section2 "$CJ")
+check "CLAUDE.md: look an API up before you guess" grep -qF '**Look an API up before you guess at it.** The Context7 server (`.mcp.json`)' <<< "$sec"
+check "the libraries in package.json, three by name" grep -qF 'the libraries in `package.json`, such as Cucumber, Playwright and jsdom' <<< "$sec"
+check "which are in package.json" jq -e '.devDependencies | has("@cucumber/cucumber") and has("playwright") and has("jsdom")' "$CJ/package.json"
+check "for the version package.json pins" grep -qF 'ask about the version `package.json` pins' <<< "$sec"
+sec=$(section2 "$CV")
+check "a Java project keeps its own words" grep -qF 'documentation of Playwright for Java and Cucumber-JVM: resolve the library, then ask about the version `build.gradle.kts` pins' <<< "$sec"
+check "and none of a js project's" bash -c '! grep -qE "jsdom|package\.json|node_modules" <<< "$1"' _ "$sec"
+
+for t in js java; do
+  D=$TMP/look-$t S=$D/.claude/settings.json A=$D/.claude/agents sec=$(section2 "$TMP/look-$t")
+  insec() { grep -qF -- "$1" <<< "$sec"; }
+
+  scenario "The agents that write against a library can use it ($t)"
+  # An agent with a tools: line gets nothing that is not on it, MCP servers included.
+  for a in planner unit-tester implementer designer; do
+    tools=", $(field "$A/$a.md" tools),"
+    check "$a: the project's own server" grep -qF ', mcp__context7__*,' <<< "$tools"
+    check "$a: or the owner's connector" grep -qF ', mcp__Context7__*,' <<< "$tools"
+    check "$a: the tools it had" grep -qF ', Read, Glob, Grep, Write, Edit, Bash,' <<< "$tools"
+    check "$a: its file says to look it up with Context7" says "$A/$a.md" "with Context7's tools"
+    check "$a: as CLAUDE.md says" says "$A/$a.md" 'as CLAUDE.md, section 2, says'
+  done
+  check "planner: before the contract leans on it" says "$A/planner.md" 'the contract or a prompt names a library'"'"'s function, option or class that the project does not use yet'
+  check "planner: or a risk" says "$A/planner.md" 'say under **Risks** what you did not check'
+  check "unit-tester: before a call the tests do not use yet" says "$A/unit-tester.md" "Before you call something of a test library that the project's tests do not use yet"
+  check "implementer: before an API the code does not use yet, or after a wrong one" says "$A/implementer.md" "class that the project's code does not use yet, and when a library's error says you had one wrong"
+  check "designer: before a call of Playwright's not used yet" grep -qE 'Before you use a Playwright (call or option|locator, assertion or option) that (the project does|the page objects do) not use yet' <<< "$(flat "$A/designer.md")"
+  for f in "$A"/*.md; do
+    a=$(basename "$f" .md); case $a in planner|unit-tester|implementer|designer) continue ;; esac
+    check "$a is as it was" bash -c "! grep -qi context7 '$f'"
+  done
+  check "the orchestra says who has it, and why an agent needs it on its line" says "$D/.claude/orchestra.md" '`planner`, `unit-tester`, `implementer` and `designer`, the agents that write against a library, have Context7'"'"'s tools on their `tools:` line'
+
+  scenario "A lookup asks the owner nothing ($t)"
+  check "the settings allow Context7's tools" jq -e '.permissions.allow | index("mcp__context7__*")' "$S"
+  check "and no other server's" jq -e '[.permissions.allow[] | select(startswith("mcp__"))] | length == 1' "$S"
+  check "nothing asks about them or denies them" jq -e '[.permissions.ask[], .permissions.deny[] | select(test("context7"; "i"))] | length == 0' "$S"
+  W=$(PTYPE=$t newproj look-sw-$t <<< "$plan1")
+  (cd "$W" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1 && ./review-swarm.sh docs/plans/feature.json >/dev/null 2>&1)
+  wcall=$(grep -v ' review ' "$FAKE/log" | grep -m1 ' a '); wallowed=${wcall#*--allowedTools }; wallowed=${wallowed%% --disallowedTools*}
+  rcall=$(grep -m1 ' review ' "$FAKE/log"); rallowed=${rcall#*--allowedTools }; rallowed=${rallowed%% *}
+  check "a headless swarm worker is handed them by name" grep -qF ',mcp__context7__*,' <<< "$wallowed"
+  check "and no other server's" test "$(grep -o 'mcp__' <<< "$wallowed" | wc -l)" -eq 1
+  check "its reviewer is as it was" test "$rallowed" = "Read,Glob,Grep,Skill"
+  check "swarm-lib.sh says why it must be named there" grep -qF 'because a fresh worktree is not trusted' "$D/.claude/swarm-lib.sh"
+
+  scenario "What a lookup sends is said ($t)"
+  check "the library's name and the question, word for word" insec "**What a lookup sends.** Context7's service gets the library's name and your question, word for word"
+  check "nobody is asked first" insec 'and nobody is asked first'
+  check "so the question is general" insec "So keep the question general: none of this project's code, no key or password, and nobody's name goes in it."
+  check "a rule for the agent, which nothing enforces" insec 'Nothing enforces that but you.'
+  check "it no longer says that nothing of the project's code is sent" bash -c '! grep -qiE "nothing of (this|the) project" <<< "$1"' _ "$sec"
+
+  scenario "Switching it off works in every session ($t)"
+  check "from the enabled servers to the disabled ones" insec 'moves `context7` from `enabledMcpjsonServers` to `disabledMcpjsonServers` in `.claude/settings.json`'
+  check "taking it out of the first is not enough" insec 'Taking it out of the first list is not enough: a headless session starts the server anyway.'
+  check "the old words are gone" bash -c '! grep -qF "out of \`enabledMcpjsonServers\`" <<< "$1"' _ "$sec"
+  check "the agents work on without it" insec 'The agents then work on without it.'
+
+  scenario "A session without Context7 says so ($t)"
+  check "a cloud session has it only through the connector" insec "A cloud session that does not start the project's servers has Context7 only through the Context7 connector, which the owner connects once on claude.ai."
+  check "without it, read the library as it is installed" insec 'read the library as it is installed in the project'
+  check "or say it is a guess" insec 'or say that you are guessing'
+  check "and never claim a lookup" insec 'Never say an API was looked up when it was not.'
+  where='`node_modules/`'; [ $t = java ] && where="its jar in Gradle's cache"
+  check "it says where: $where" insec "$where"
+done
+
+scenario "What a lookup sends is said"
+R=$(flat "$KIT/README.md")
+check "the README says it too" grep -qF "Context7's service gets the library's name and the question, word for word" <<< "$R"
+check "and that it is a rule nothing enforces" grep -qF 'That is a rule for the agent; nothing enforces it.' <<< "$R"
+check "no longer that nothing of the project's code is sent" bash -c "! grep -qi 'nothing of the project' '$KIT/README.md'"
+
+scenario "The kit holds both types to one version"
+check "every type that starts Context7 pins the same one" test "$(jq -r '.mcpServers.context7.args[]?' "$KIT"/template/*/.mcp.json | sort -u | wc -l)" -eq 1
+check "and every type starts it" test "$(jq -r 'select(.mcpServers.context7) | input_filename' "$KIT"/template/*/.mcp.json | wc -l)" -eq "$(ls "$KIT"/template/*/TYPE | wc -l)"
+if [ -z "$FULL" ]; then
+  echo "skip: starting each type's Context7 server needs --full"
+else
+  C7_JS=$(c7_tools "$CJ")
+  for row in "js:$C7_JS" "java:$C7_JAVA"; do
+    check "${row%%:*}: the server lists its two tools (${row#*:})" test "$(tr ' ' '\n' <<< "${row#*:}" | grep -cE '^(resolve-library-id|query-docs)$')" -eq 2
+  done
+fi
+U=$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md
+check "the upgrade check compares both pins" says "$U" 'Compare the pin in `template/js/.mcp.json` and in `template/java/.mcp.json` with `npm view @upstash/context7-mcp version`'
+check "and changes neither" says "$U" 'change neither here'
+K=$KIT/.claude/skills/add-project-type/SKILL.md
+check "a new type starts it at the same version" says "$K" 'at the version the other types pin'
+for f in "$KIT/README.md" "$KIT/docs/design.md"; do
+  n=$(basename "$f")
+  check "$n: its own section" grep -qx '## Library docs with Context7' "$f"
+  check "$n: which projects" grep -qE 'Every new project.s `\.mcp\.json` starts the Context7 documentation server|Both types start it, at one version' <<< "$(flat "$f")"
+  check "$n: which agents" grep -qE '`planner`( \([^)]*\))?, `unit-tester`, `implementer`( and|,) `designer`' <<< "$(flat "$f")"
+  check "$n: what a lookup sends" grep -qE "library's name (and|\(then the id it was given\) and) the question, word for word" <<< "$(flat "$f")"
+  check "$n: how to switch it off" grep -qE '(move|[Mm]oving) `context7` from `enabledMcpjsonServers` to `disabledMcpjsonServers`' <<< "$(flat "$f")"
+done
+check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'resolve-library-id'
+
+scenario "The live check shows a real implementer looking something up"
+# The lookup itself is checked in the live session (--live), above; here, that it is set up.
+live_cmd=$(grep -E '^ +--allowedTools "Agent,Skill,' "$KIT/test-kit.sh")
+check "the live session is handed Context7's tools by name, as a swarm worker is" grep -qF ',mcp__context7__*,' <<< "$live_cmd"
+check "it asks for a lookup only where the machine reaches the service" grep -qE '^  if curl -sS -m 10 -o /dev/null https://context7\.com ' "$KIT/test-kit.sh"
+check "and says so when it is skipped, and why" grep -qE '^ +C7_SKIP="this machine cannot reach context7\.com ' "$KIT/test-kit.sh"
+check "the script's head says what the live check shows" grep -qE '^#  .*that one can look a library up with Context7' "$KIT/test-kit.sh"
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

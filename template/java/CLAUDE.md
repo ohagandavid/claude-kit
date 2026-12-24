@@ -135,9 +135,18 @@ Each agent's model and effort are in the orchestra's table (section 8), which
   If the server says the browser is not installed, run that; the settings allow it.
 - **Look an API up before you guess at it.** The Context7 server (`.mcp.json`) has the
   documentation of Playwright for Java and Cucumber-JVM: resolve the library, then ask about
-  the version `build.gradle.kts` pins. A lookup sends the library's name and your question
-  to Context7's service and nothing of this project's code; to switch it off, take
-  `context7` out of `enabledMcpjsonServers` in `.claude/settings.json`.
+  the version `build.gradle.kts` pins. What the project's code already shows needs no lookup.
+- **What a lookup sends.** Context7's service gets the library's name and your question, word
+  for word, and nobody is asked first. So keep the question general: none of this project's
+  code, no key or password, and nobody's name goes in it. Nothing enforces that but you.
+- **Switching Context7 off.** The owner moves `context7` from `enabledMcpjsonServers` to
+  `disabledMcpjsonServers` in `.claude/settings.json`. Taking it out of the first list is not
+  enough: a headless session starts the server anyway. The agents then work on without it.
+- **No Context7 tools in your list?** A cloud session that does not start the project's
+  servers has Context7 only through the Context7 connector, which the owner connects once on
+  claude.ai. Without it, or when it does not answer, read the library as it is installed in
+  the project (its jar in Gradle's cache, which `javap` can list), or say that you are
+  guessing. Never say an API was looked up when it was not.
 - **A slip shows at the save.** After each edit of a `.java` file a hook compiles the project
   (Gradle, offline, a second or two) and comes back with the file, the line and the
   compiler's words when it does not compile.
