@@ -169,6 +169,11 @@ it), and updates rather than duplicates when run again.
   last report, cut after a whole line if it runs past 600 characters) and when the session
   takes a task, and `review-swarm.sh` comments on each rejection, merge and branch left for
   the owner. Merge commits say `Closes #<issue>`, so issues close when the owner pushes main.
+- What the scripts post never names a folder of this machine. The plan is named from the
+  project's top folder however it was given, and each issue, comment and merge message is
+  rewritten before it leaves: the project's own folder is dropped (`js/board.js`), the
+  folder the project sits in becomes `../` and the home folder `~/`.
+  The terminal and `tests/out/swarm/` keep the full paths.
 - Nothing pushes a branch or opens a pull request. A comment that fails is one line and the
   work carries on. Without a remote or gh, everything works locally as before.
 

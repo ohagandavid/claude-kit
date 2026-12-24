@@ -29,14 +29,17 @@ feature=$(sed -nE 's/^Feature: *//p' "$story" 2>/dev/null | head -n1)
 url() { echo "https://github.com/$repo/issues/$1"; }
 link() { echo "https://github.com/$repo/blob/main/$1"; }
 
-# create_or_edit <number or empty> <title> <body>: prints the issue number
+# create_or_edit <number or empty> <title> <body>: prints the issue number. The title and the
+# body are posted with the folders of this machine taken out (for_github): the plan is checked
+# for them, but a title can come from the story's Feature line.
 create_or_edit() {
-  local n=$1 out
+  local n=$1 out title body
+  title=$(for_github <<< "$2") && body=$(for_github <<< "$3") || die "Could not rewrite the issue \"$2\" for GitHub, so it was not posted."
   if [ -n "$n" ]; then
-    printf '%s\n' "$3" | "$GH" issue edit "$n" --repo "$repo" --title "$2" --body-file - >/dev/null || die "Could not update issue #$n."
+    printf '%s\n' "$body" | "$GH" issue edit "$n" --repo "$repo" --title "$title" --body-file - >/dev/null || die "Could not update issue #$n."
     echo "$n"
   else
-    out=$(printf '%s\n' "$3" | "$GH" issue create --repo "$repo" --title "$2" --body-file - --label orchestra) || die "Could not create the issue \"$2\"."
+    out=$(printf '%s\n' "$body" | "$GH" issue create --repo "$repo" --title "$title" --body-file - --label orchestra) || die "Could not create the issue \"$2\"."
     basename "$(tail -n1 <<< "$out")"
   fi
 }

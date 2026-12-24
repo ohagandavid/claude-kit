@@ -39,9 +39,14 @@ swarm_settings
 swarm_load_plan() {
   PLAN=$1
   [ -f "$PLAN" ] || die "No plan at $PLAN (the planner writes docs/plans/<task>.json)."
+  # From here on the plan is named from the project's top folder, however it was given: its
+  # name goes into issues, comments and workers' briefs, and a full path would say where the
+  # project sits on this machine.
+  PLAN=$(realpath -m --relative-to="$HERE" "$PLAN" 2>/dev/null) && [ -n "$PLAN" ] || PLAN=${1#"$HERE"/}
   jq -e '.tasks | type == "array" and length > 0' "$PLAN" >/dev/null 2>&1 || die "$PLAN has no tasks."
   jq -e '[.tasks[].id] | length == (unique | length)' "$PLAN" >/dev/null || die "$PLAN has two tasks with one id."
   SPEC=$(jq -r '.spec // empty' "$PLAN")
+  MACHINE_FOLDERS=$(machine_folders)
   plan_paths
 }
 
@@ -50,29 +55,49 @@ swarm_load_plan() {
 # absolute path (/..., ~... or a drive letter), and any word, in the plan or in its spec, of
 # the folder this project sits in or of the user's home folder.
 PLAN_PATHS_HOW="A plan is committed and can be published as issues, so it never says where things sit on this machine. Write a path from the project's top folder (docs/plans/<task>.md), or as ../<folder>/ for a folder beside the project."
-# jq: does this string name the folder $d, or something in it? (/srv/shop is not /srv/shopping,
-# and ../shop/x is a relative path even when the folder is /shop.)
-PLAN_PATHS_JQ='def names($d): split($d) as $p
-  | any(range(1; $p | length); ($p[. - 1] | test("[A-Za-z0-9._~-]$") | not) and ($p[.] | test("^[A-Za-z0-9._-]") | not));'
+# jq, for a folder $d of this machine. A folder counts only as a whole name: /srv/shop is not
+# /srv/shopping or /srv/shop.old, and ../shop/x is a relative path even when the folder is
+# /shop; a full stop that ends a sentence ends the name too.
+#   names($d): does this string name the folder, or something in it?
+#   rewrite($d; $slash; $bare): the string with the folder taken out of every path
+#     ($slash in its place) and, where no path follows it, $bare in its place.
+MACHINE_JQ='def whole($before; $after): ($before | test("[A-Za-z0-9._~-]$") | not)
+    and ($after | test("^([A-Za-z0-9_-]|[.]+[A-Za-z0-9_-])") | not);
+  def names($d): split($d) as $p | any(range(1; $p | length); whole($p[. - 1]; $p[.]));
+  def rewrite($d; $slash; $bare): split($d) as $p
+    | reduce range(1; $p | length) as $i ($p[0] // "";
+        if whole(.; $p[$i]) | not then . + $d + $p[$i]
+        elif $p[$i] | test("^/[A-Za-z0-9._~-]") then . + $slash + $p[$i][1:]
+        elif $p[$i] | startswith("/") then . + $bare + $p[$i][1:]
+        else . + $bare + $p[$i] end);'
 
-# The folders a plan must not name, one a line with what each is: the folder the project
-# sits in (its worktrees sit there too) and the user's home, each also by its other name
-# when a link leads to it.
+# The folders of this machine that a plan may not name and that nothing posted may show, one
+# a line, the longest first: the folder, what it is, and what stands for it in a post when no
+# path follows it and when one does. They are the project's own folder, the folder it sits in
+# (its worktrees sit there too) and the user's home, each also by its other name when a link
+# leads to it. swarm_load_plan keeps the list in MACHINE_FOLDERS (emptied here, so that a
+# variable of that name in the environment is never taken for it).
+MACHINE_FOLDERS=
 machine_folders() {
   local main came inside
   main=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd -P) || main=$HERE
-  printf '%s\t%s\n' "$(dirname "$main")" "the folder this project sits in" \
-    "$(dirname "$HERE")" "the folder this worktree sits in"
   # The scripts cd to HERE, git's name for the top folder, before they read this file; cd
   # left the name the session came in by in OLDPWD.
   came=${OLDPWD:-}
   if [ -n "$came" ] && [ "$(git -C "$came" rev-parse --show-toplevel 2>/dev/null)" = "$HERE" ]; then
     inside=$(git -C "$came" rev-parse --show-prefix); inside=${inside%/}
     came=${came%"${inside:+/$inside}"}
-    printf '%s\t%s\n' "$(dirname "$came")" "the folder this project sits in"
+  else
+    came=
   fi
-  [ -z "${HOME:-}" ] || printf '%s\t%s\n' "$HOME" "your home folder" \
-    "$(cd "$HOME" 2>/dev/null && pwd -P)" "your home folder"
+  {
+    printf '%s\tthis project'"'"'s folder\t./\t\n' "$HERE" ${came:+"$came"}
+    printf '%s\tthe folder this project sits in\t../\t../\n' "$(dirname "$main")" ${came:+"$(dirname "$came")"}
+    printf '%s\tthe folder this worktree sits in\t../\t../\n' "$(dirname "$HERE")"
+    [ -z "${HOME:-}" ] || printf '%s\tyour home folder\t~/\t~/\n' "$HOME" "$(cd "$HOME" 2>/dev/null && pwd -P)"
+  } | awk -F'\t' -v OFS='\t' '{ sub(/\/+$/, "", $1) }
+      # not the root: every absolute path is in it, and so is the // of every URL
+      $1 != "" && !seen[$1]++ { print length($1), $0 }' | sort -t "$(printf '\t')" -k1,1nr -s | cut -f2-
 }
 
 plan_paths() {
@@ -87,20 +112,31 @@ plan_paths() {
     ] | join(", ")' "$PLAN")
   [ -z "$bad" ] || die "$PLAN names a file by an absolute path: $bad.
 $PLAN_PATHS_HOW"
-  while IFS=$'\t' read -r dir what; do
-    dir=${dir%/}
-    [ -n "$dir" ] || continue   # the root: every absolute path is in it, and so is every URL's //
-    where=$(jq -r --arg d "$dir" "$PLAN_PATHS_JQ"'
+  while IFS=$'\t' read -r dir what _; do
+    [ -n "$dir" ] || continue
+    where=$(jq -r --arg d "$dir" "$MACHINE_JQ"'
       first(paths(type == "string") as $p | select(getpath($p) | names($d))
         | if $p[0] == "tasks" and ($p | length) > 2 then "the \($p[2]) of task \"\(getpath($p[:2]).id)\""
           else ($p | map(tostring) | join(".")) end)' "$PLAN")
     [ -z "$where" ] || die "$PLAN names a folder of this machine: $dir ($what), in $where.
 $PLAN_PATHS_HOW"
     [ -f "$SPEC" ] || continue
-    where=$(jq -nRr --arg d "$dir" "$PLAN_PATHS_JQ"' first(inputs | select(names($d)) | input_line_number)' "$SPEC")
+    where=$(jq -nRr --arg d "$dir" "$MACHINE_JQ"' first(inputs | select(names($d)) | input_line_number)' "$SPEC")
     [ -z "$where" ] || die "$SPEC, the spec of $PLAN, names a folder of this machine: $dir ($what), in line $where.
 $PLAN_PATHS_HOW"
-  done < <(machine_folders | awk -F'\t' '!seen[$1]++')   # each folder once
+  done <<< "$MACHINE_FOLDERS"
+}
+
+# for_github: standard input as it may go to GitHub, in an issue, a comment or a merge commit.
+# Those quote words the scripts did not write (a worker's report, a reviewer's reasons, the
+# last lines of a test run), and any of them can name a folder of this machine. The project's
+# own folder is dropped from a path (js/board.js), the folder the project sits in becomes ../
+# and the user's home ~/. Only what leaves the machine is rewritten: the terminal and
+# tests/out/swarm/ keep the full paths.
+for_github() {
+  : "${MACHINE_FOLDERS:=$(machine_folders)}"
+  jq -Rsj --arg folders "$MACHINE_FOLDERS" "$MACHINE_JQ"'
+    reduce ($folders | split("\n")[] | select(. != "") | split("\t")) as $f (.; rewrite($f[0]; $f[3] // ""; $f[2]))'
 }
 plan_ids() { jq -r '.tasks[].id' "$PLAN"; }
 plan_has() { jq -e --arg id "$1" 'any(.tasks[]; .id == $id)' "$PLAN" >/dev/null; }
@@ -277,13 +313,16 @@ worker_status() {
 # GitHub issues, only for a plan the owner published with plan-issues.sh.
 issues_repo() { jq -r '.issues.repo // empty' "$PLAN"; }
 issue_of() { [ -n "$(issues_repo)" ] && plan_task "$1" '.issue // empty'; }
-# post_issue <task-id> <text>: comments on the task's issue; a failure is one line, never fatal.
+# post_issue <task-id> <text>: comments on the task's issue, with the folders of this machine
+# taken out of the text (for_github); a failure is one line, never fatal. A text that could
+# not be rewritten is not posted.
 post_issue() {
-  local n repo
+  local n repo text
   n=$(issue_of "$1") || return 0
   [ -n "$n" ] || return 0
   repo=$(issues_repo)
-  printf '%s\n\n<sub>Posted by the starter kit'"'"'s swarm scripts, from a local run; nothing was pushed.</sub>\n' "$2" \
-    | "$GH" issue comment "$n" --repo "$repo" --body-file - >/dev/null 2>&1 \
+  text=$(printf '%s\n\n<sub>Posted by the starter kit'"'"'s swarm scripts, from a local run; nothing was pushed.</sub>\n' "$2" | for_github) \
+    || { echo "could not rewrite the comment for issue #$n of $repo, so it was not posted (carrying on)" >&2; return 0; }
+  printf '%s\n' "$text" | "$GH" issue comment "$n" --repo "$repo" --body-file - >/dev/null 2>&1 \
     || echo "could not post to issue #$n of $repo (carrying on)" >&2
 }

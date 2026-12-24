@@ -151,10 +151,12 @@ reply() { jq -nc --arg r "$1" --argjson s "${2:-null}" '{type:"result",subtype:"
 if [ -n "$schema" ]; then
   cat > /dev/null
   b=$(cat "$FAKE/review-$id" 2>/dev/null || echo approve)
+  # $FAKE/reason-<id>: the reviewer's own words for its verdict, in place of the usual ones
+  verdict() { jq -nc --argjson ok "$1" --arg r "$(cat "$FAKE/reason-$id" 2>/dev/null || echo "$2")" '{approved: $ok, reason: $r}'; }
   if [ "$b" = reject-once ] && [ ! -e "$FAKE/rejected-$id" ]; then
-    touch "$FAKE/rejected-$id"; reply x '{"approved":false,"reason":"out.txt:1 - say hello properly"}'
-  elif [ "$b" = reject ]; then reply x '{"approved":false,"reason":"out.txt:1 - never good enough"}'
-  else reply x '{"approved":true,"reason":"Does what the task says."}'; fi
+    touch "$FAKE/rejected-$id"; reply x "$(verdict false "out.txt:1 - say hello properly")"
+  elif [ "$b" = reject ]; then reply x "$(verdict false "out.txt:1 - never good enough")"
+  else reply x "$(verdict true "Does what the task says.")"; fi
   exit 0
 fi
 own=$(sed -nE 's/^Files you own \(change only these\): ([^,]*).*/\1/p' <<< "$prompt")
@@ -499,7 +501,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback|posted-paths)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -797,6 +799,9 @@ PP=$(newproj paths-prompt <<< "$(plan_with --arg d "$TMP" '.tasks[0].prompt = "W
 check "it stops before anything is posted" stopped "$PP" plan-issues.sh
 check "and says the plan names a folder of this machine ($out)" grep -qxF "docs/plans/feature.json names a folder of this machine: $TMP (the folder this project sits in), in the prompt of task \"board\"." <<< "$out"
 check "and how to write it" grep -qF "$HOW" <<< "$out"
+PE=$(newproj paths-end <<< "$(plan_with --arg d "$TMP" '.tasks[0].prompt = "Write board.txt like the boards in \($d)."')")
+check "a folder named at the end of a sentence is found too" stopped "$PE" plan-issues.sh
+check "and named without the full stop ($out)" grep -qxF "docs/plans/feature.json names a folder of this machine: $TMP (the folder this project sits in), in the prompt of task \"board\"." <<< "$out"
 PS=$(newproj paths-spec <<< "$plan_gh")
 printf 'The board is drawn as in /home/kit-owner/notes/board.txt.\n' >> "$PS/docs/plans/feature.md"; git -C "$PS" commit -qam spec
 check "the same happens when the spec names the user's home folder" stopped "$PS" plan-issues.sh HOME=/home/kit-owner
@@ -2984,6 +2989,75 @@ check "and test-kit names the models that ran" grep -qE '^ +echo "live: the mode
 check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'one model down'
 check "the README says so" says "$KIT/README.md" 'one model down'
 unlimit
+
+# ---------- What the swarm posts on GitHub (tests/stories/posted-paths.feature) ----------
+# The project sits in $TMP/posted and is given the user's home $TMP/posted-home where a run
+# names it: those two folders and the project's own are what must never be posted.
+mkdir -p "$TMP/posted"
+plan_posted='{"spec":"docs/plans/feature.md","contract":["docs/plans/feature.md"],"tasks":[
+ {"id":"board","title":"Draw the board","owns":["js/board.js"],"reads":["index.html"],"after":[],"prompt":"Write js/board.js"}]}'
+never_posted() { ! grep -qF -- "$1" "$GHLOG"; }   # since the last ghreset
+
+scenario "A plan given by its full path is named from the top folder"
+PO=$(PTYPE=js newproj posted/shop <<< "$plan_posted"); ghreset
+# the tracking issue takes its title from the story's Feature line, which the plan check does not read
+printf 'Feature: Keep score as %s/old-shop does\n  Prose.\n' "$TMP/posted" > "$PO/tests/stories/feature.feature"
+git -C "$PO" add -A && git -C "$PO" commit -qm story
+out=$(cd "$PO" && ./plan-issues.sh "$PO/docs/plans/feature.json" 2>&1); rc=$?
+check "the plan is published ($out)" test $rc -eq 0 -a "$(ghcalls 'issue create')" -eq 2
+check "every issue names the plan from the top folder" test "$(grep -cF '`docs/plans/feature.json`' "$GHLOG")" -eq 2
+check "and none names a folder of this machine" never_posted "$TMP"
+check "an issue's title is rewritten like its body" grep -q '^issue create --repo david/shop --title Keep score as \.\./old-shop does ' "$GHLOG"
+check "the script names the plan the same way" grep -qxF 'The plan now records the issue numbers: commit docs/plans/feature.json.' <<< "$out"
+check "and the numbers are in the plan it was given" jq -e '.issues.tracking and .tasks[0].issue' "$PO/docs/plans/feature.json"
+git -C "$PO" add -A && git -C "$PO" commit -qm "publish plan"
+N=$(jq '.tasks[0].issue' "$PO/docs/plans/feature.json")
+
+scenario "A worker's last words are rewritten before they are posted"
+printf 'DONE: wrote %s-swarm-board/js/board.js' "$PO" > "$FAKE/report-board"; ghreset
+swarm_out=$(cd "$PO" && ./swarm.sh "$PO/docs/plans/feature.json" 2>&1); rc=$?
+check "the worker finishes ($swarm_out)" bash -c "test $rc -eq 0 && grep -qE '^done +board ' <<< \"\$1\"" _ "$swarm_out"
+check "the comment gives its words from ../" contains "$(comment_on "$N")" '> DONE: wrote ../shop-swarm-board/js/board.js'
+check "and nothing posted names a folder of this machine" never_posted "$TMP"
+check "swarm.sh given the plan's full path names it from the top folder in the worker's brief" grep -qF 'from the plan docs/plans/feature.json:' "$FAKE/log"
+
+scenario "A rejection's reasons and a failing run's last lines are rewritten too"
+# the reviewer rejects, naming two files by their full paths
+echo reject > "$FAKE/review-board"
+printf '%s-swarm-board/js/board.js:1 - say hello as %s/js/main.js does' "$PO" "$PO" > "$FAKE/reason-board"; ghreset
+rej_out=$(cd "$PO" && MAX_REVIEWS=0 ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "a reviewer's reasons are posted without the folders" contains "$(comment_on "$N")" $'**rejected**.\n\n../shop-swarm-board/js/board.js:1 - say hello as js/main.js does\n'
+check "and nothing posted names a folder of this machine" never_posted "$TMP"
+# the reviewer approves, and the full tests fail with lines that name a file and the user's home
+echo approve > "$FAKE/review-board"; rm -f "$FAKE/reason-board"; ghreset
+fail_out=$(cd "$PO" && HOME=$TMP/posted-home MAX_REVIEWS=0 TEST_CMD='echo "$PWD/js/board.js:12 draws nothing"; echo "see $HOME/notes/board.txt"; false' ./review-swarm.sh docs/plans/feature.json 2>&1)
+C=$(comment_on "$N")
+REVIEW=$(cat "$PO/tests/out/swarm/board.review" 2>/dev/null) TESTLOG=$(cat "$PO/tests/out/swarm/board.tests.log" 2>/dev/null)
+check "the failing run is posted ($fail_out)" contains "$C" 'The full tests failed with this branch merged into feature'
+check "its lines name the file from the project's top folder" contains "$C" $'\njs/board.js:12 draws nothing\n'
+check "and a path under the user's home folder from ~/" contains "$C" $'\nsee ~/notes/board.txt\n'
+check "and nothing posted names a folder of this machine, or the home" never_posted "$TMP"
+# the reviewer approves in words that name a file: the merge commit quotes them, and goes to GitHub with main
+printf 'Reads well: %s-swarm-board/js/board.js says hello.' "$PO" > "$FAKE/reason-board"; ghreset
+ok_out=$(cd "$PO" && ./review-swarm.sh docs/plans/feature.json 2>&1)
+M=$(git -C "$PO" log -1 --format=%B --grep='^Swarm merge: board$')
+check "then it merges ($ok_out)" grep -qxF 'merged: board into feature' <<< "$ok_out"
+check "and the merge commit quotes the reviewer without the folder" grep -qxF 'From branch swarm/board. Review: Reads well: ../shop-swarm-board/js/board.js says hello.' <<< "$M"
+check "nor any other folder of this machine" bash -c "! grep -qF '$TMP' <<< \"\$1\"" _ "$M"
+check "a comment that cannot be rewritten is not posted" bash -c "cd '$PO' && HERE=\$PWD && . .claude/swarm-lib.sh && PLAN=docs/plans/feature.json && MACHINE_JQ='nonsense(' && : > '$GHLOG' && post_issue board 'x' 2>&1 | grep -qF 'so it was not posted (carrying on)' && test ! -s '$GHLOG'"
+
+scenario "Only what is posted changes"
+check "the terminal names the worker's worktree in full" grep -qE "^start: board on [^ ]+ in $PO-swarm-board\$" <<< "$swarm_out"
+check "and gives a rejection as the reviewer wrote it" grep -qxF "rejected (1): board - $PO-swarm-board/js/board.js:1 - say hello as $PO/js/main.js does" <<< "$rej_out"
+check "tests/out/swarm/board.json has the worker's own words" test "$(jq -r .result "$PO/tests/out/swarm/board.json")" = "DONE: wrote $PO-swarm-board/js/board.js"
+check "tests/out/swarm/board.review has the failing run's lines in full" contains "$REVIEW" "$PO/js/board.js:12 draws nothing"$'\n'"see $TMP/posted-home/notes/board.txt"
+check "and so has tests/out/swarm/board.tests.log" test "$TESTLOG" = "$PO/js/board.js:12 draws nothing"$'\n'"see $TMP/posted-home/notes/board.txt"
+check "tests/out/swarm/board.approved has the reviewer's own words" test "$(cat "$PO/tests/out/swarm/board.approved")" = "Reads well: $PO-swarm-board/js/board.js says hello."
+G=$PO/.claude/orchestra.md
+check "the conductor's guide: nothing posted names a folder of this machine" has "$G" 'never names a folder of this machine'
+check "the conductor's guide: the terminal and tests/out/swarm/ keep the full paths" has "$G" 'The terminal and `tests/out/swarm/` keep the full paths'
+check "the kit's README says so" says "$KIT/README.md" 'rewritten before it is posted'
+check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Nor does anything the scripts post.'
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
