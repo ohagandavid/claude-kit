@@ -46,7 +46,7 @@ swarm_load_plan() {
   jq -e '.tasks | type == "array" and length > 0' "$PLAN" >/dev/null 2>&1 || die "$PLAN has no tasks."
   jq -e '[.tasks[].id] | length == (unique | length)' "$PLAN" >/dev/null || die "$PLAN has two tasks with one id."
   SPEC=$(jq -r '.spec // empty' "$PLAN")
-  MACHINE=$(machine_folders)
+  MACHINE_FOLDERS=$(machine_folders)
   plan_paths
 }
 
@@ -75,7 +75,9 @@ MACHINE_JQ='def whole($before; $after): ($before | test("[A-Za-z0-9._~-]$") | no
 # a line, the longest first: the folder, what it is, and what stands for it in a post when no
 # path follows it and when one does. They are the project's own folder, the folder it sits in
 # (its worktrees sit there too) and the user's home, each also by its other name when a link
-# leads to it. swarm_load_plan keeps the list in MACHINE.
+# leads to it. swarm_load_plan keeps the list in MACHINE_FOLDERS (emptied here, so that a
+# variable of that name in the environment is never taken for it).
+MACHINE_FOLDERS=
 machine_folders() {
   local main came inside
   main=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd -P) || main=$HERE
@@ -122,7 +124,7 @@ $PLAN_PATHS_HOW"
     where=$(jq -nRr --arg d "$dir" "$MACHINE_JQ"' first(inputs | select(names($d)) | input_line_number)' "$SPEC")
     [ -z "$where" ] || die "$SPEC, the spec of $PLAN, names a folder of this machine: $dir ($what), in line $where.
 $PLAN_PATHS_HOW"
-  done <<< "$MACHINE"
+  done <<< "$MACHINE_FOLDERS"
 }
 
 # for_github: standard input as it may go to GitHub, in an issue, a comment or a merge commit.
@@ -132,8 +134,8 @@ $PLAN_PATHS_HOW"
 # and the user's home ~/. Only what leaves the machine is rewritten: the terminal and
 # tests/out/swarm/ keep the full paths.
 for_github() {
-  : "${MACHINE:=$(machine_folders)}"
-  jq -Rsj --arg folders "$MACHINE" "$MACHINE_JQ"'
+  : "${MACHINE_FOLDERS:=$(machine_folders)}"
+  jq -Rsj --arg folders "$MACHINE_FOLDERS" "$MACHINE_JQ"'
     reduce ($folders | split("\n")[] | select(. != "") | split("\t")) as $f (.; rewrite($f[0]; $f[3] // ""; $f[2]))'
 }
 plan_ids() { jq -r '.tasks[].id' "$PLAN"; }
