@@ -3,15 +3,15 @@ Feature: Every project can look a library up, and so can the agents that write a
   question. Today only a Java project starts it, and even there only the main session can use
   it: the agents that write against a library are shut out, a headless session is refused, and
   the way CLAUDE.md gives to switch it off does not work in one.
-  Now a js project starts it too, at the same pinned version (@upstash/context7-mcp 4.9.15
-  today). The four agents that write against a library can use it, a lookup asks the owner
-  nothing, and CLAUDE.md says truly what a lookup sends, how to switch it off, and what a
-  session without it does. This replaces what the six-automations story said about what a
-  lookup sends and how to switch it off.
+  Now a js project has it too, the same one. The four agents that write against a library can
+  use it, a lookup asks the owner nothing, and CLAUDE.md says truly what a lookup sends, how to
+  switch it off, and what a session without it does. This replaces what the six-automations
+  story said about what a lookup sends and how to switch it off. Which server it is, who signs
+  in to it and how the kit's tests check it are in context7-sign-in.feature.
 
   Scenario: A js project can look its libraries up too
     Given a js project made by the kit
-    Then .mcp.json also starts the Context7 server, at the same pinned version as a Java project's, and the settings enable it
+    Then .mcp.json also names the Context7 server, the same one as a Java project's, and the settings enable it
     And CLAUDE.md tells agents to look an API up there before they guess, for the libraries and versions in package.json, and names Cucumber, Playwright and jsdom
     And a Java project keeps its own words: Playwright for Java and Cucumber-JVM, for the version build.gradle.kts pins
 
@@ -45,13 +45,5 @@ Feature: Every project can look a library up, and so can the agents that write a
     And it has a session without Context7 read the library as it is installed in the project, or say that it is guessing
     And it never says an API was looked up when it was not
 
-  Scenario: The kit holds both types to one version
-    Then the kit's tests fail when the two types pin different versions of the Context7 server
-    And "./test-kit.sh --full" starts the server as each type's .mcp.json says, and it lists its tools
-    And the "/claude-code-upgrade-check" skill compares the pin in both types with the newest published version, and changes neither
-    And docs/design.md and README.md say which projects start Context7, which agents use it, what a lookup sends and how to switch it off
-
-  Scenario: The live check shows a real implementer looking something up
-    When the owner runs "./test-kit.sh --live" on a machine that can reach Context7's service
-    Then in the real, headless session the implementer asks Context7 about a library the project uses, and is neither refused nor asked
-    And on a machine that cannot reach it the check says it was skipped, and why, and the rest of the live check is as before
+  Scenario: The documents say it
+    Then docs/design.md and README.md say which projects have Context7, which agents use it, what a lookup sends and how to switch it off

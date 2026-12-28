@@ -107,7 +107,7 @@ Feature: Six more automations: a story lock, a Java compile check, a hook audito
   # ---------- 6. Library docs for Java agents (java projects) ----------
   Scenario: Java agents can look up the pinned libraries
     Given a java project made by the kit
-    Then .mcp.json also starts the Context7 documentation server, at a pinned version, and the settings enable it
+    Then .mcp.json also names the Context7 documentation server, and the settings enable it
     And CLAUDE.md tells agents to look up Playwright for Java and Cucumber-JVM there, for the versions in build.gradle.kts, before they guess at an API
 
   Scenario: What leaves the machine is said
@@ -116,4 +116,4 @@ Feature: Six more automations: a story lock, a Java compile check, a hook audito
 
   Scenario: The kit proves the server answers
     When the owner runs "./test-kit.sh --full"
-    Then the kit starts the Context7 server as the Java project's .mcp.json says and it lists its tools
+    Then the kit finds the Context7 server at the address the Java project's .mcp.json names, and it asks for a sign-in
