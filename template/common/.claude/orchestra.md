@@ -143,6 +143,18 @@ the unit tests with the code), then `test-runner` and `reviewer`.
   own page, read it and click through it (CLAUDE.md, section 2), and `TaskStop`, to stop what
   it started to serve that page. The main session has both already; the other agents, and a
   headless swarm worker, do without.
+- **A headless run names its tools.** Claude Code uses the allow list in `.claude/settings.json`
+  only in a folder whose own trust dialog someone accepted, and `claude -p` never shows the
+  dialog. So in a new project, a swarm worktree or a scratch folder, a headless run prints
+  "this workspace has not been trusted": the project's allow list was ignored, even inside a
+  trusted folder, so a tool refused then is one the run didn't name. When you start
+  `claude -p` yourself, for a trial or a check, name the tools the run needs with
+  `--allowedTools`, as `swarm.sh` and `review-swarm.sh` do. Pass a settings file with
+  `--settings` only for a scratch project you made from the kit a moment before, so that its
+  hooks hold; never a working project's own, which would apply whatever that file holds round
+  Claude Code's trust guard. Trusting a folder is the owner's decision alone: they accept the
+  dialog in an interactive session there or, on a machine without one, set that folder's
+  `hasTrustDialogAccepted` in `~/.claude.json`. No agent or script writes that file.
 - **Subagent worktrees start from here.** The settings (`worktree.baseRef: "head"`) start a
   `unit-tester`'s, `implementer`'s or `designer`'s worktree from the session's last commit, so it has the story
   and the plan whether or not they were pushed. Commit the plan before you start one.
