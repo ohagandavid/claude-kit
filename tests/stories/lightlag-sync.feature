@@ -7,7 +7,8 @@ Feature: Five things Lightlag gained since the split: a model for every job, thr
   tests: each browser's screens kept apart, and the tools found where Docker keeps the packages.
   Its docker-test.sh passes UNIT_TESTS into the container. And its stories load every font
   before the first frame, so a picture never catches a face half loaded.
-  The models are Lightlag's for the same jobs: Opus 5.5 plans, Fable 5.2 writes the story and
+  The models are Lightlag's for the same jobs: Opus plans (Opus 5.5 then, Opus 5.6 since
+  tests/stories/opus-5-6.feature), Fable 5.2 writes the story and
   reviews (at low effort), Sonnet 5.5 writes the unit tests, the code and the looks, Haiku 5.5
   runs the tests, writes the design doc, describes the screens (low) and ships (low).
 
@@ -17,7 +18,7 @@ Feature: Five things Lightlag gained since the split: a model for every job, thr
     Then every agent in .claude/agents/ names a full model id
     And the agents and their models are:
       | agent            | model             | effort |
-      | planner          | claude-opus-5-5   |        |
+      | planner          | claude-opus-5-6   |        |
       | story-writer     | claude-fable-5-2  |        |
       | reviewer         | claude-fable-5-2  | low    |
       | unit-tester      | claude-sonnet-5-5 |        |
