@@ -9,15 +9,16 @@ Story first, as for any request (the kit's CLAUDE.md): the story says what a pro
 new type is, how it is tested, and what its placeholder app does. After the owner's OK:
 
 1. **`template/<type>/TYPE`**: one line, shown by `./init.sh --list-types`.
-   **`NEXT`**: the steps printed after init (`__DEST__` is the project folder).
+   **`NEXT`**: the steps printed after init (`__DEST__` is the project folder), the owner's
+   sign-in to Context7 among them.
    Neither is copied into the project.
 2. **`CLAUDE.md`**, modelled on `template/js/CLAUDE.md` or `template/java/CLAUDE.md`:
    `**Project type: <Name>**` near the top, the request workflow, the test commands, the
    type's rules and review checklist, what an artifact leaves out (if it has one), what
    each agent's job means here, and last `## <n>. The orchestra` with `@.claude/orchestra.md`.
-   Its section on testing keeps the four Context7 points (look an API up, what a lookup
-   sends, switching it off, being without it), with the type's own libraries, the file that
-   pins them, and where they are installed.
+   Its section on testing keeps the five Context7 points (look an API up, whose the sign-in
+   is, what a lookup sends, switching it off, being without it), with the type's own
+   libraries, the file that pins them, and where they are installed.
 3. **`.claude/agents/designer.md`**: the type's designer (`isolation: worktree`, claims its
    task first, like the implementer), with Context7's tools on its `tools:` line as in js's
    and java's, and with Playwright's and `TaskStop` too if the type has that server: its file
@@ -51,8 +52,9 @@ new type is, how it is tested, and what its placeholder app does. After the owne
    check that every unit of code has its test, a "Unit tests" section in its `CLAUDE.md`,
    and `{{coverage}}` in its design doc; its failures in
    `tests/out/fails.txt` if it can, which `status.sh` and `test-runner` read.
-7. **`.mcp.json`**: Context7 (`@upstash/context7-mcp`), at the version the other types pin
-   (`test-kit.sh` fails when they differ), and a browser or other MCP server if it helps:
+7. **`.mcp.json`**: Context7's own server, at the address the other types name
+   (`test-kit.sh` fails when they differ; its rule and skill come from `template/common/`),
+   and a browser or other MCP server if it helps:
    pinned version, headless, and a command that serves the type's page to it, since it
    refuses a page opened as a file.
 8. **`test-kit.sh`**: a scenario that makes a project of the type and checks its files,

@@ -136,7 +136,7 @@ the unit tests with the code), then `test-runner` and `reviewer`.
   agents that write against a library, have Context7's tools on their `tools:` line, and look
   an API up before they guess at it (CLAUDE.md, section 2); a headless swarm worker may too.
   An agent with a `tools:` line gets nothing that is not on it, so an MCP server it needs is
-  named there: `mcp__context7__*` is the project's own server, `mcp__Context7__*` the owner's
+  named there: `mcp__context7__*` is the server in `.mcp.json`, `mcp__Context7__*` the owner's
   connector, in a cloud session. The other agents write against no library and go without.
 - **The browser is the designer's.** Where the project has Playwright's MCP server, the
   `designer` has its tools on its `tools:` line (`mcp__playwright__*`), to open the project's

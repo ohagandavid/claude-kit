@@ -5,8 +5,8 @@
       "args": ["@playwright/mcp@0.0.87", "--headless", "--browser", "chromium"]
     },
     "context7": {
-      "command": "npx",
-      "args": ["@upstash/context7-mcp@4.9.15"]
+      "type": "http",
+      "url": "https://mcp.context7.com/mcp/oauth"
     }
   }
 }
