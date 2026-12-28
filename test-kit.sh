@@ -184,6 +184,13 @@ fi
 case $b in
   nothing) reply "STOPPED: could not" ;;
   turns) jq -nc '{type:"result",subtype:"error_max_turns",is_error:true,total_cost_usd:0.02}' ;;
+  limit-after-commit|"limit-after-commit-$model")
+    # The limit is reached in the middle of the run, after a first commit: Claude Code ends
+    # the run with the same message as for a limit that was used up before it started.
+    echo "half of $id ($model)" > "$own"; git add -A . && git commit -qm "task $id, half done"
+    jq -nc --arg r "You've hit your ${fam^} limit · resets 3am (America/Denver). Switch to another model to continue." \
+      '{type:"result",subtype:"success",is_error:true,api_error_status:429,api_error_type:"rate_limit_error",result:$r,num_turns:4,total_cost_usd:0.01}'
+    exit 1 ;;
   *)
     echo "hello from $id ($model)" > "$own"
     [ "$b" = stray ] && echo stray > stray.txt
@@ -515,7 +522,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback|posted-paths|opus-5-6)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback|posted-paths|limit-hint|opus-5-6)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -3349,6 +3356,57 @@ check "the conductor's guide: nothing posted names a folder of this machine" has
 check "the conductor's guide: the terminal and tests/out/swarm/ keep the full paths" has "$G" 'The terminal and `tests/out/swarm/` keep the full paths'
 check "the kit's README says so" says "$KIT/README.md" 'rewritten before it is posted'
 check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Nor does anything the scripts post.'
+
+# ---------- A worker the limit stopped after it committed (tests/stories/limit-hint.feature) ----------
+# $FAKE/work-<id> = limit-after-commit: the stand-in worker commits, and then answers as Claude
+# Code does when the usage limit is reached (limit-after-commit-<model>: only on that model).
+REVIEW_IT="It had committed before the limit stopped it, so its work may be unfinished: ./review-swarm.sh docs/plans/feature.json board reviews what is on swarm/board, and a rejection goes back to a worker."
+RUN_AGAIN="Run ./swarm.sh docs/plans/feature.json board again once the limit resets: its branch swarm/board and worktree wait for it."
+
+scenario "A worker that committed before the limit stopped it is sent to review"
+D=$(PTYPE=js newproj lhcommitted <<< "$plan_fb"); ghreset
+echo limit-after-commit > "$FAKE/work-board"; limit haiku
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1); rc=$?
+check "swarm.sh exits 0 ($out)" test $rc -eq 0
+check "the worker committed" test "$(git -C "$D" rev-list --count feature..swarm/board)" -eq 1
+check "and then the limit stopped it on every model on the way down ($(runs_of ""))" bash -c "test \"\$2\" = 'claude-sonnet-5-5 haiku' && grep -qE '^limited +board .*every model from claude-sonnet-5-5 down is at its usage limit' <<< \"\$1\"" _ "$out" "$(runs_of "")"
+check "it says the worker had committed, and to review the branch" grep -qxF "         $REVIEW_IT" <<< "$out"
+check "it does not say to run swarm.sh again" bash -c "! grep -qF 'Run ./swarm.sh' <<< \"\$1\"" _ "$out"
+C=$(comment_on 8)
+check "the comment on the task's issue says the same" contains "$C" "Switch to another model to continue.). $REVIEW_IT"
+check "and not to run it again" bash -c "! grep -qF 'Run ./swarm.sh' <<< \"\$1\"" _ "$C"
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1)
+check "running swarm.sh again agrees: the branch is there, review it" grep -qxF "board: already has branch swarm/board; review it with ./review-swarm.sh" <<< "$out"
+check "and starts no worker a second time ($(runs_of ""))" test "$(runs_of "")" = "claude-sonnet-5-5 haiku"
+unlimit; rm -f "$FAKE/work-board"
+out=$(cd "$D" && ./review-swarm.sh docs/plans/feature.json 2>&1)
+check "review-swarm.sh takes the branch from there ($out)" grep -qxF "Swarm merge: board" <<< "$(git -C "$D" log --format=%s)"
+
+scenario "A worker the limit stopped before any commit is still run again"
+D=$(PTYPE=js newproj lhnocommit <<< "$plan_fb"); ghreset; limit sonnet haiku
+out=$(cd "$D" && ./swarm.sh docs/plans/feature.json 2>&1)
+check "nothing is committed on its branch" test "$(git -C "$D" rev-list --count feature..swarm/board)" -eq 0
+check "it says to run it again once the limit resets, as before" grep -qxF "         $RUN_AGAIN" <<< "$out"
+check "and not to review a branch with nothing on it" bash -c "! grep -qF 'had committed' <<< \"\$1\"" _ "$out"
+check "the comment on its issue says so too" contains "$(comment_on 8)" "$RUN_AGAIN"
+unlimit
+
+scenario "A racer that committed is reviewed with the others"
+D=$(PTYPE=js newproj lhrace <<< "$plan_fb"); ghreset
+echo limit-after-commit-claude-sonnet-5-5 > "$FAKE/work-board"; limit haiku
+out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json board 2>&1)
+check "one racer committed and was stopped on every model on the way down ($out)" bash -c "test \"\$(git -C '$D' rev-list --count feature..swarm/board-claude-sonnet-5-5)\" -eq 1 && grep -qE '^limited +board-claude-sonnet-5-5 ' <<< \"\$1\"" _ "$out"
+check "the other finished" grep -qE '^done +board-claude-opus-5-5 ' <<< "$out"
+check "it says that racer is reviewed with the others" grep -qxF "         This racer had committed before the limit stopped it, so its work may be unfinished: review-swarm.sh reviews it with the others." <<< "$out"
+check "not that it never ran" bash -c "! grep -qF 'never ran' <<< \"\$1\"" _ "$out"
+unlimit; rm -f "$FAKE/work-board"
+D=$(PTYPE=js newproj lhracenever <<< "$plan_fb"); limit sonnet haiku
+out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json board 2>&1)
+check "a racer the limit stopped before any commit is still said never to have run" grep -qxF "         This racer never ran; review-swarm.sh reviews the others. Its branch swarm/board-claude-sonnet-5-5 and worktree are kept." <<< "$out"
+unlimit
+check "the script's own help says so" grep -qF 'A worker that had committed before' "$KIT/template/common/swarm.sh"
+check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'A limit can also be reached in the middle of a run'
+check "the README says so" says "$KIT/README.md" 'is sent to review'
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

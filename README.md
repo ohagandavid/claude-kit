@@ -77,7 +77,8 @@ haiku (`FALLBACK_MODELS` in `.claude/orchestra.env`): the orchestra has the main
 the stopped subagent again on the next model, and `swarm.sh` and `review-swarm.sh` run a worker,
 a review or a rework again the same way, each saying which model did the work. When every
 model on the way is at its limit, nothing counts as failed or rejected: the branch and its
-worktree wait, and the same command run once the limit resets picks them up.
+worktree wait, and the same command run once the limit resets picks them up. A worker that
+had already committed when the limit stopped it is sent to review instead: `swarm.sh` says so.
 
 **The planner on Opus 5.6.** The planner is the one job the kit gives to Opus by name, and
 it runs on Claude Opus 5.6 (`claude-opus-5-6`), which needs **Claude Code 2.1.354 or later**.
