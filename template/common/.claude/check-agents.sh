@@ -18,7 +18,7 @@ bad() { fail+=("$1"); }
 
 # The front matter's `key: value`, between the first two `---` lines.
 front() { awk -v k="$2" 'NR == 1 && $0 != "---" { exit } NR > 1 && /^---$/ { exit } NR > 1 { i = index($0, ":"); if (i && substr($0, 1, i - 1) == k) { v = substr($0, i + 1); sub(/^[ \t]+/, "", v); sub(/[ \t\r]+$/, "", v); print v; exit } }' "$1"; }
-# The table's rows: agent|model|effort|optional, from lines like | `planner` | `claude-opus-5-5` | low | ... |
+# The table's rows: agent|model|effort|optional, from lines like | `planner` | `claude-opus-5-6` | low | ... |
 rows=$(awk -F'|' '
   /^\| *Agent *\| *Model *\| *Effort *\|/ { on = 1; next }
   on && /^\| *-/ { next }

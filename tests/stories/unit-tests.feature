@@ -1,6 +1,6 @@
 Feature: A new project unit-tests its code, and a full run fails below 100% coverage
   Lightlag gained a way of unit testing after the kit was split from it (it is on GitHub's
-  main, ahead of the checkout on claudecino): a unit test loads only the part of the game it
+  main, ahead of the owner's local checkout): a unit test loads only the part of the game it
   is about, each rule with a number in it has a test named for the rule, and a full run ends
   with a coverage stage that names the functions no test ran. New projects (js and java) now
   start with the same, and CLAUDE.md and the agents require it of every change. One thing is

@@ -26,11 +26,12 @@ unit tests and design doc all pass, so the pipeline is proven before the first r
 replace it story first.
 
 `./test-kit.sh` tests the kit itself, with a stand-in for Claude Code, so nothing costs (a
-few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once, has each type's Playwright MCP server open a page and starts its Context7 server, `--live` also runs two real Claude Code sessions on Haiku, 40 to 50 cents, to check where a subagent's worktree starts, what the hooks are sent, that an implementer can look a library up, and that a request is met with the `/story-first-request` skill).
+few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once, has each type's Playwright MCP server open a page and starts its Context7 server, `--live` also runs two real Claude Code sessions on Haiku, 40 to 50 cents, to check where a subagent's worktree starts, what the hooks are sent, that an implementer can look a library up, and that a request is met with the `/story-first-request` skill, `--live-planner` has the real planner plan an approved story in a scratch project, about a dollar on Opus, on the planner's own model or, with `PLANNER_MODEL=<id>`, on a model being tried for the job).
 GitHub runs `./test-kit.sh` on every push and every pull request
 (`.github/workflows/test-kit.yml`: Ubuntu, Java 21, the Gradle runs included, read-only and
 with no secrets): a failing test fails the check, and the run's summary lists each `FAIL`
 line. `--full` and `--live` run only on a machine with Docker and Claude Code.
+`--live-planner` runs only on a machine with Claude Code.
 
 ## An orchestra in a box
 
@@ -41,7 +42,7 @@ imported by `CLAUDE.md`):
 | Agent | Model | Effort | Job |
 | --- | --- | --- | --- |
 | `story-writer` | Fable 5.2 | | The Gherkin story, then stops for the owner's OK |
-| `planner` | Opus 5.5 | | The architect: spec, contract (shared names, ids, data shapes) and task graph, every file with one owner |
+| `planner` | Opus 5.6 | | The architect: spec, contract (shared names, ids, data shapes) and task graph, every file with one owner |
 | `unit-tester` | Sonnet 5.5 | | A task's unit tests, one per rule, before its code; may change only unit test files |
 | `implementer` | Sonnet 5.5 | | One task, in its own worktree, only the files it owns, at most 3 tries |
 | `designer` | Sonnet 5.5 | | Looks and screens (js); the page objects, which only it changes (java) |
@@ -76,7 +77,22 @@ haiku (`FALLBACK_MODELS` in `.claude/orchestra.env`): the orchestra has the main
 the stopped subagent again on the next model, and `swarm.sh` and `review-swarm.sh` run a worker,
 a review or a rework again the same way, each saying which model did the work. When every
 model on the way is at its limit, nothing counts as failed or rejected: the branch and its
-worktree wait, and the same command run once the limit resets picks them up.
+worktree wait, and the same command run once the limit resets picks them up. A worker that
+had already committed when the limit stopped it is sent to review instead: `swarm.sh` says so.
+
+**The planner on Opus 5.6.** The planner is the one job the kit gives to Opus by name, and
+it runs on Claude Opus 5.6 (`claude-opus-5-6`), which needs **Claude Code 2.1.354 or later**.
+Where the kit says only `opus` (the fallback chain, the step down at a used-up limit), Claude
+Code picks the version: Opus 5.6 from that same release. The move from Opus 5.5 was made on a
+trial, not on the release notes: the real planner planned one approved story eleven times in
+js and java projects, and reviewers who were not told which model wrote which plan ranked
+Opus 5.6's first every time (`tests/stories/opus-5-6.feature` has the numbers).
+`./test-kit.sh --live-planner` runs that kind of trial again: the real planner, in a scratch
+js project, plans an approved story, and the checks are that it ran on the model its file
+names, wrote the spec and the task graph and nothing outside `docs/plans/`, and that the swarm
+scripts accept the plan. `PLANNER_MODEL=<id> ./test-kit.sh --no-gradle --live-planner` tries
+another model on the job first, in the scratch project only, before any file of the kit moves;
+an id the agents check refuses (an alias, say) starts no session.
 
 Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Write before it happens: an implementer or designer claims its task (`.claude/own-task.sh <plan> <task-id>`, or `--files a,b`) and may then edit only that task's files, never the contract; the planner keeps to `docs/plans/`, the story-writer to `tests/stories/`, the doc-writer to `docs/`; swarm workers are claimed by `swarm.sh`; the main session is free unless it claims a task.
 
@@ -87,6 +103,8 @@ Four more hooks back it up. `own-commit.sh` checks every changed file in the wor
 Once a project has a GitHub repo, `./plan-issues.sh docs/plans/<task>.json` (after the owner's OK) publishes a plan's tasks as issues plus a tracking issue; the swarm scripts then comment on progress and reviews, and merge commits say `Closes #N`. Nothing pushes; without a remote or `gh` everything stays local.
 
 A plan never says where things sit on the machine it was written on, because it is committed and may be published: `swarm.sh`, `review-swarm.sh` and `plan-issues.sh` stop on a plan that names a file by an absolute path (`/...`, `~...`, a drive letter), or whose prompts or spec name the folder the project sits in or the user's home folder, and say which path and how to write it (from the project's top folder, or `../<folder>/` for a folder beside it). Each type's `CLAUDE.md` gives the same rule for everything committed.
+
+Nor does anything the scripts post name a folder of the machine. The plan is named from the project's top folder however it was given to the script, and every issue, comment and merge message is rewritten before it is posted: the project's own folder is dropped (`js/board.js`), the folder it sits in becomes `../` and the home folder `~/`. Those quote words the scripts did not write (a worker's last report, a reviewer's reasons, the end of a failing test run). The terminal and `tests/out/swarm/` keep the full paths.
 
 ## Built to keep Claude's token use down
 

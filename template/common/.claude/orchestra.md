@@ -8,7 +8,7 @@ writing itself, so its context stays small and each job runs on the model that s
 | Agent | Model | Effort | Takes |
 | --- | --- | --- | --- |
 | `story-writer` | `claude-fable-5-2` | | Step 2: the Gherkin story, committed alone, then stops for the owner's OK |
-| `planner` | `claude-opus-5-5` | | Step 3: the architect's spec and contract, and the task graph (`docs/plans/<task>.md` and `.json`) |
+| `planner` | `claude-opus-5-6` | | Step 3: the architect's spec and contract, and the task graph (`docs/plans/<task>.md` and `.json`) |
 | `unit-tester` | `claude-sonnet-5-5` | | Step 4: a task's unit tests, one per rule, before its code, in its own worktree |
 | `implementer` | `claude-sonnet-5-5` | | Step 5: one task each, in its own worktree, only the files the task owns |
 | `designer` | `claude-sonnet-5-5` | | Step 5: visible changes and screens (where the project type has one) |
@@ -33,6 +33,10 @@ writes the tests and the code; Haiku does the high-volume, low-judgement work.
 - **To move a job** to another model or effort, change the agent's file and this table
   together: `.claude/check-agents.sh` holds the two to each other (full model ids only, such
   as `claude-sonnet-5-5`), and every test run calls it before the tests start.
+- **The planner's model needs Claude Code 2.1.354 or later**: `claude-opus-5-6` runs on no
+  older one, so update Claude Code (`claude update`) before the planner is started. Where
+  the kit says only `opus` (`fallbackModel`, `FALLBACK_MODELS`), Claude Code picks the
+  version: `opus` means Opus 5.6 from Claude Code 2.1.354.
 - **When a usage limit stops a subagent** (it ends with "You've hit your Fable limit · resets
   3am", or the like), start it again with the Agent tool's `model` one step down: fable →
   opus → sonnet → haiku, or the order `FALLBACK_MODELS` gives in `.claude/orchestra.env`.
@@ -175,6 +179,11 @@ it), and updates rather than duplicates when run again.
   last report, cut after a whole line if it runs past 600 characters) and when the session
   takes a task, and `review-swarm.sh` comments on each rejection, merge and branch left for
   the owner. Merge commits say `Closes #<issue>`, so issues close when the owner pushes main.
+- What the scripts post never names a folder of this machine. The plan is named from the
+  project's top folder however it was given, and each issue, comment and merge message is
+  rewritten before it leaves: the project's own folder is dropped (`js/board.js`), the
+  folder the project sits in becomes `../` and the home folder `~/`.
+  The terminal and `tests/out/swarm/` keep the full paths.
 - Nothing pushes a branch or opens a pull request. A comment that fails is one line and the
   work carries on. Without a remote or gh, everything works locally as before.
 
