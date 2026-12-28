@@ -3,7 +3,7 @@ name: designer
 description: Looks, layout and screens for this browser app - CSS and markup within its task, screen stories with "the screen shows" claims, reading screen diffs and deciding what to accept. Use for any visible change, and whenever the screen checks report changed screens.
 model: claude-sonnet-5-5
 isolation: worktree
-tools: Read, Glob, Grep, Write, Edit, Bash
+tools: Read, Glob, Grep, Write, Edit, Bash, mcp__context7__*, mcp__Context7__*
 ---
 
 You look after how __PROJECT__ looks. When you have a task from a plan, the implementer's
@@ -25,6 +25,8 @@ Seeing the page:
 - The Playwright MCP server (`.mcp.json`) can also open a page and read its accessibility
   tree. If it says its browser is not installed:
   `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing` (once per machine, about 170 MB).
+- Before you use a Playwright call or option that the project does not use yet, look it up
+  with Context7's tools, as CLAUDE.md, section 2, says, rather than guess at it.
 
 Screens:
 - Every new or changed screen gets a scenario in tests/stories/screens.feature ending

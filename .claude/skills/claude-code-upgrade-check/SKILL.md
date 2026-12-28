@@ -1,6 +1,6 @@
 ---
 name: claude-code-upgrade-check
-description: Check whether Claude Code has moved on since the kit's live check last passed, and rerun the live check if it has; also report a newer Playwright MCP version. Use when the owner asks, or from the weekly check.
+description: Check whether Claude Code has moved on since the kit's live check last passed, and rerun the live check if it has; also report a newer Playwright MCP or Context7 version. Use when the owner asks, or from the weekly check.
 ---
 
 # Has Claude Code moved on?
@@ -26,5 +26,9 @@ version `./test-kit.sh --live` last passed on, and the date.
 4. **The Playwright MCP pin.** Compare the version pinned in `template/js/.mcp.json` with
    `npm view @playwright/mcp version`. Report a newer one in a line; never change the pin
    here. A new pin is a story of its own, proved by `./test-kit.sh --full`, because each
-   version wants its own browser build. Do the same for `@upstash/context7-mcp` in
-   `template/java/.mcp.json`.
+   version wants its own browser build.
+5. **The Context7 pin.** Both types start Context7, at one version. Compare the pin in
+   `template/js/.mcp.json` and in `template/java/.mcp.json` with
+   `npm view @upstash/context7-mcp version`. Report a newer one in a line, and say so if the
+   two pins differ; change neither here. A new pin is a story of its own, put in both files
+   at once and proved by `./test-kit.sh --full`.
