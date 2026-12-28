@@ -76,7 +76,8 @@ haiku (`FALLBACK_MODELS` in `.claude/orchestra.env`): the orchestra has the main
 the stopped subagent again on the next model, and `swarm.sh` and `review-swarm.sh` run a worker,
 a review or a rework again the same way, each saying which model did the work. When every
 model on the way is at its limit, nothing counts as failed or rejected: the branch and its
-worktree wait, and the same command run once the limit resets picks them up.
+worktree wait, and the same command run once the limit resets picks them up. A worker that
+had already committed when the limit stopped it is sent to review instead: `swarm.sh` says so.
 
 Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Write before it happens: an implementer or designer claims its task (`.claude/own-task.sh <plan> <task-id>`, or `--files a,b`) and may then edit only that task's files, never the contract; the planner keeps to `docs/plans/`, the story-writer to `tests/stories/`, the doc-writer to `docs/`; swarm workers are claimed by `swarm.sh`; the main session is free unless it claims a task.
 
