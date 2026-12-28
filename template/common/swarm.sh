@@ -10,7 +10,8 @@
 # its worktree, branch and claim.
 # A worker that a used-up usage limit stops runs again on the next model down FALLBACK_MODELS;
 # when the limit stops every model on the way, its branch and worktree wait for the limit to
-# reset, and running swarm.sh again then starts it again.
+# reset, and running swarm.sh again then starts it again. A worker that had committed before
+# the limit stopped it is not started again: swarm.sh says to review its branch.
 # Then run ./review-swarm.sh with the same plan; run swarm.sh again for the tasks that waited.
 # Settings: .claude/orchestra.env (TEST_CMD, QUICK_TEST_CMD, WORKER_BASH), and the
 # environment: WORKER_MODEL (the implementer agent's model), MAX_PARALLEL (3), MAX_TURNS (15),
@@ -139,7 +140,14 @@ for i in "${!names[@]}"; do
   note=$(limits_note "$OUT/$name")
   printf '%-8s %s  ($%.4f)%s\n' "$status" "$name" "$cost" "${note:+  $note}"
   again=
-  if [ "$status" = limited ] && [ "$name" = "${taskof[$i]}" ]; then
+  # A limit reached in the middle of a run can leave commits on the branch. swarm.sh does not
+  # start that worker again (the branch is there to review), so its advice must not say so.
+  ahead=$(git rev-list --count "$BASE..swarm/$name" 2>/dev/null || echo 0)
+  if [ "$status" = limited ] && [ "$ahead" -gt 0 ] && [ "$name" = "${taskof[$i]}" ]; then
+    again="It had committed before the limit stopped it: review what is on swarm/$name with ./review-swarm.sh $PLAN $name."
+  elif [ "$status" = limited ] && [ "$ahead" -gt 0 ]; then
+    again="This racer had committed before the limit stopped it: review-swarm.sh reviews it with the others."
+  elif [ "$status" = limited ] && [ "$name" = "${taskof[$i]}" ]; then
     again="Run ./swarm.sh $PLAN $name again once the limit resets: its branch swarm/$name and worktree wait for it."
   elif [ "$status" = limited ]; then
     again="This racer never ran; review-swarm.sh reviews the others. Its branch swarm/$name and worktree are kept."
