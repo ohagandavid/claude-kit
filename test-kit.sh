@@ -147,7 +147,11 @@ while [ $# -gt 0 ]; do
   shift
 done
 id=$(sed -nE 's/.*\(id ([^)]+)\).*/\1/p; s/.*task "([^"]+)" of the plan.*/\1/p' <<< "$prompt" | head -n1)
-printf '%s\n' "$(date +%s.%N) $model ${schema:+review} ${id:-?} $PWD $(printf '%s ' "${args[@]}" | tr '\n' ' ')" >> "$FAKE/log"
+# The line goes into the log in one piece. With a worker's rules in it, it is longer than the
+# 4096 bytes the shell writes at a time, and two workers that log in the same instant would
+# cut each other's line in two (seen once, on 2026-12-28: a race's worker "not asked for").
+printf '%s\n' "$(date +%s.%N) $model ${schema:+review} ${id:-?} $PWD $(printf '%s ' "${args[@]}" | tr '\n' ' ')" > "$FAKE/log.$$"
+cat "$FAKE/log.$$" >> "$FAKE/log"; rm -f "$FAKE/log.$$"
 # A model whose usage limit is used up: $FAKE/limit-<fable|opus|sonnet|haiku> holds when it
 # resets. Claude Code refuses at once, with what it prints for a used-up limit.
 fam=${model#claude-}; fam=${fam%%-*}
