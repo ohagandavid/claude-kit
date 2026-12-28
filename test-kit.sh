@@ -14,6 +14,15 @@
 #                             where a subagent's worktree starts, what the hooks are sent,
 #                             that an agent can load one of Docker's skills (on a machine with them),
 #                             and that a request is met with the story-first-request skill
+#   ./test-kit.sh --live-planner  also have the real planner plan an approved story in a scratch
+#                             js project: one real Claude Code session, in which Haiku starts
+#                             the planner by name and the planner runs on its own model (three
+#                             or four minutes, about a dollar on Opus). It checks the model
+#                             that ran, the spec and the task graph, that nothing outside
+#                             docs/plans/ was written, and that the swarm scripts accept the plan.
+#                             PLANNER_MODEL=<full model id> tries that model on the planner's
+#                             job instead, in the scratch project only: the way to try a model
+#                             before the job is moved to it. No file of the kit is changed.
 # Exit code 0 = all passed.
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
@@ -29,9 +38,9 @@ has() { grep -qF -- "$2" "$1"; }
 init() { "$KIT/init.sh" "$@" </dev/null; }
 # What status.sh tells the session the owner talks to (tests/stories/story-first-request.feature)
 REQUEST_LINE="Every request from the owner (feature, change or fix) runs through /story-first-request: the story and the owner's OK before any code."
-FULL= GRADLE=1 LIVE=
-for a in "$@"; do case $a in --full) FULL=1 ;; --no-gradle) GRADLE= ;; --live) LIVE=1 ;; esac; done
-# The real Claude Code, for --live only: found now, before the stand-in goes first on PATH.
+FULL= GRADLE=1 LIVE= LIVE_PLANNER=
+for a in "$@"; do case $a in --full) FULL=1 ;; --no-gradle) GRADLE= ;; --live) LIVE=1 ;; --live-planner) LIVE_PLANNER=1 ;; esac; done
+# The real Claude Code, for --live and --live-planner only: found now, before the stand-in goes first on PATH.
 REAL_CLAUDE=$(command -v claude || true)
 # without <tool>: a PATH on which the tool is missing and everything else is still found
 without() {
@@ -96,7 +105,7 @@ check "common refused" test $rc -ne 0 -a ! -e "$TMP/common"
 scenario "The new project comes with its orchestra of subagents"
 A=$TMP/shop/.claude/agents
 field() { awk -v k="$2" 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } index($0, k ": ") == 1 { sub(/^[^:]*: /, ""); print }' "$1"; }
-for row in planner:claude-opus-5-5 story-writer:claude-fable-5-2 unit-tester:claude-sonnet-5-5 implementer:claude-sonnet-5-5 designer:claude-sonnet-5-5 test-runner:claude-haiku-5-5 screen-describer:claude-haiku-5-5 reviewer:claude-fable-5-2 doc-writer:claude-haiku-5-5 shipper:claude-haiku-5-5; do
+for row in planner:claude-opus-5-6 story-writer:claude-fable-5-2 unit-tester:claude-sonnet-5-5 implementer:claude-sonnet-5-5 designer:claude-sonnet-5-5 test-runner:claude-haiku-5-5 screen-describer:claude-haiku-5-5 reviewer:claude-fable-5-2 doc-writer:claude-haiku-5-5 shipper:claude-haiku-5-5; do
   a=${row%%:*} m=${row#*:}
   check "$a exists" test -f "$A/$a.md"
   check "$a name" test "$(field "$A/$a.md" name)" = "$a"
@@ -301,12 +310,12 @@ scenario "A stubborn task can be raced"
 D=$(newproj race <<< "$plan3")
 echo badtest-claude-sonnet-5-5 > "$FAKE/work-a"
 out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json a 2>&1)
-check "two racers" test -d "$D-swarm-a-claude-sonnet-5-5" -a -d "$D-swarm-a-claude-opus-5-5"
+check "two racers" test -d "$D-swarm-a-claude-sonnet-5-5" -a -d "$D-swarm-a-claude-opus-5-6"
 check "one on sonnet, one on opus" grep -q 'start: a-claude-sonnet-5-5 on claude-sonnet-5-5' <<< "$out"
-check "opus racer" grep -q 'start: a-claude-opus-5-5 on claude-opus-5-5' <<< "$out"
+check "opus racer" grep -q 'start: a-claude-opus-5-6 on claude-opus-5-6' <<< "$out"
 out=$(cd "$D" && MAX_REVIEWS=0 ./review-swarm.sh docs/plans/feature.json 2>&1)
 check "the passing racer merged" git -C "$D" log --format=%b --grep='^Swarm merge: a$' feature
-check "it was the opus one" bash -c "git -C '$D' log -1 --format=%b --grep='^Swarm merge: a$' feature | grep -q 'swarm/a-claude-opus-5-5'"
+check "it was the opus one" bash -c "git -C '$D' log -1 --format=%b --grep='^Swarm merge: a$' feature | grep -q 'swarm/a-claude-opus-5-6'"
 check "loser's worktree removed" test ! -d "$D-swarm-a-claude-sonnet-5-5"
 check "loser's branch kept" git -C "$D" show-ref -q refs/heads/swarm/a-claude-sonnet-5-5
 
@@ -468,9 +477,9 @@ D=$(PTYPE=java newproj jrace <<< "$plan3")
 echo badtest-claude-sonnet-5-5 > "$FAKE/work-a"
 out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json a 2>&1)
 check "raced on sonnet" grep -q 'start: a-claude-sonnet-5-5 on claude-sonnet-5-5' <<< "$out"
-check "and opus" grep -q 'start: a-claude-opus-5-5 on claude-opus-5-5' <<< "$out"
+check "and opus" grep -q 'start: a-claude-opus-5-6 on claude-opus-5-6' <<< "$out"
 out=$(cd "$D" && MAX_REVIEWS=0 ./review-swarm.sh docs/plans/feature.json 2>&1)
-check "the one that passes wins" bash -c "git -C '$D' log -1 --format=%b --grep='^Swarm merge: a$' feature | grep -q 'swarm/a-claude-opus-5-5'"
+check "the one that passes wins" bash -c "git -C '$D' log -1 --format=%b --grep='^Swarm merge: a$' feature | grep -q 'swarm/a-claude-opus-5-6'"
 
 scenario "Review and merge the swarm (Java)"
 D=$(PTYPE=java newproj jrev <<< "$plan3")
@@ -499,7 +508,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback|opus-5-6)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -2125,7 +2134,7 @@ check "no example with a bare word is left in the Java type" bash -c "! grep -rn
 # ---------- Five things from Lightlag (tests/stories/lightlag-sync.feature) ----------
 LJ=$TMP/sync-js LV=$TMP/sync-java
 init --type js "$LJ" "Sync Js" >/dev/null 2>&1; init --type java "$LV" "Sync Java" >/dev/null 2>&1
-want="planner:claude-opus-5-5: story-writer:claude-fable-5-2: reviewer:claude-fable-5-2:low unit-tester:claude-sonnet-5-5: implementer:claude-sonnet-5-5: designer:claude-sonnet-5-5: test-runner:claude-haiku-5-5: doc-writer:claude-haiku-5-5: screen-describer:claude-haiku-5-5:low shipper:claude-haiku-5-5:low"
+want="planner:claude-opus-5-6: story-writer:claude-fable-5-2: reviewer:claude-fable-5-2:low unit-tester:claude-sonnet-5-5: implementer:claude-sonnet-5-5: designer:claude-sonnet-5-5: test-runner:claude-haiku-5-5: doc-writer:claude-haiku-5-5: screen-describer:claude-haiku-5-5:low shipper:claude-haiku-5-5:low"
 for t in js java; do
   scenario "Each agent names its model by full id, and its effort where the job has one"
   P=$TMP/sync-$t; [ $t = java ] && P=$LV
@@ -2203,7 +2212,7 @@ check "a quiet js run that passes says nothing more" has "$LJ/run-tests.sh" '[ "
 
 scenario "The swarm's models follow the table"
 m=$(cd "$LJ" && env -u WORKER_MODEL -u REVIEW_MODEL -u BEST_OF_MODELS bash -c 'HERE=$PWD; . .claude/swarm-lib.sh; echo "$WORKER_MODEL|$REVIEW_MODEL|$BEST_OF_MODELS"')
-check "workers on the implementer's model, reviews on the reviewer's, races implementer against planner ($m)" test "$m" = "claude-sonnet-5-5|claude-fable-5-2|claude-sonnet-5-5 claude-opus-5-5"
+check "workers on the implementer's model, reviews on the reviewer's, races implementer against planner ($m)" test "$m" = "claude-sonnet-5-5|claude-fable-5-2|claude-sonnet-5-5 claude-opus-5-6"
 d=$TMP/moved-swarm; rm -rf "$d"; cp -r "$LJ" "$d"; sed -i 's/^model: .*/model: claude-haiku-5-5/' "$d/.claude/agents/implementer.md"
 m=$(cd "$d" && env -u WORKER_MODEL -u REVIEW_MODEL -u BEST_OF_MODELS bash -c 'HERE=$PWD; . .claude/swarm-lib.sh; echo "$WORKER_MODEL"')
 check "a moved implementer moves the workers" test "$m" = claude-haiku-5-5
@@ -2921,7 +2930,7 @@ check "the model is noted beside the result" test "$(cat "$D/tests/out/swarm/boa
 D=$(PTYPE=js newproj fbrace <<< "$plan_fb"); limit sonnet
 out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json board 2>&1)
 check "a race's worker steps down too" grep -qE "^[^ ]+ haiku  board $D-swarm-board-claude-sonnet-5-5 " "$FAKE/log"
-check "the other racer runs on its own model" grep -qE "^[^ ]+ claude-opus-5-5  board $D-swarm-board-claude-opus-5-5 " "$FAKE/log"
+check "the other racer runs on its own model" grep -qE "^[^ ]+ claude-opus-5-6  board $D-swarm-board-claude-opus-5-6 " "$FAKE/log"
 D=$(PTYPE=js newproj fbrework <<< "$plan_fb")
 (cd "$D" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1)
 echo reject-once > "$FAKE/review-board"; limit sonnet
@@ -2984,6 +2993,225 @@ check "and test-kit names the models that ran" grep -qE '^ +echo "live: the mode
 check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'one model down'
 check "the README says so" says "$KIT/README.md" 'one model down'
 unlimit
+
+# ---------- The planner on Opus 5.6, and the real planner on request (tests/stories/opus-5-6.feature) ----------
+OPUS=claude-opus-5-6
+# What every job but the planner's ran on before the planner moved, as agent:model:effort.
+others="story-writer:claude-fable-5-2: reviewer:claude-fable-5-2:low unit-tester:claude-sonnet-5-5: implementer:claude-sonnet-5-5: designer:claude-sonnet-5-5: test-runner:claude-haiku-5-5: doc-writer:claude-haiku-5-5: screen-describer:claude-haiku-5-5:low shipper:claude-haiku-5-5:low"
+# table_row <project> <agent>: the orchestra's row for the agent, as agent|model|effort
+table_row() { awk -F'|' -v a="$2" '/^\|/ { n = $2; gsub(/[` \t]/, "", n); if (n == a) { m = $3; e = $4; gsub(/[` \t]/, "", m); gsub(/[` \t]/, "", e); print n "|" m "|" e } }' "$1/.claude/orchestra.md"; }
+
+scenario "The planner names Claude Opus 5.6"
+for t in js java; do
+  P=$TMP/opus-$t; init --type $t "$P" "Opus $t" >/dev/null 2>&1
+  check "$t: the planner's file names $OPUS" test "$(field "$P/.claude/agents/planner.md" model)" = "$OPUS"
+  check "$t: and so does the orchestra's table" test "$(table_row "$P" planner)" = "planner|$OPUS|"
+  out=$(cd "$P" && .claude/check-agents.sh 2>&1); rc=$?
+  check "$t: the agents check passes ($out)" test $rc -eq 0
+  n=1
+  for row in $others; do
+    IFS=: read -r a m e <<< "$row"
+    check "$t: $a keeps its row in the table" test "$(table_row "$P" "$a")" = "$a|$m|$e"
+    # the one job a java project has no agent for (its row says so)
+    [ "$t" = java ] && [ "$a" = screen-describer ] && continue
+    n=$((n + 1))
+    check "$t: $a is still on $m${e:+, at $e effort}" test "$(field "$P/.claude/agents/$a.md" model)|$(field "$P/.claude/agents/$a.md" effort)" = "$m|$e"
+  done
+  check "$t: and there is no other agent" test "$(ls "$P/.claude/agents" | wc -l)" -eq $n
+  check "$t: no file of the project names the older Opus" bash -c "! grep -rIl 'claude-opus-5-5' '$P' --exclude-dir=.git"
+done
+
+scenario "A race pits the implementer's model against the new planner's"
+plan_board='{"spec":"docs/plans/score.md","contract":["docs/plans/score.md"],"tasks":[
+ {"id":"board","title":"Board","owns":["js/board.js"],"reads":[],"after":[],"prompt":"Write js/board.js"}]}'
+D=$(PTYPE=js newproj opusrace <<< "$plan_board")
+(cd "$D" && git mv docs/plans/feature.json docs/plans/score.json && git mv docs/plans/feature.md docs/plans/score.md && git commit -qm "The approved plan") >/dev/null 2>&1
+out=$(cd "$D" && env -u BEST_OF_MODELS ./swarm.sh --best-of 2 docs/plans/score.json board 2>&1)
+check "two workers race ($out)" test "$(grep -c '^start: board-' <<< "$out")" -eq 2
+check "one on the implementer's model" grep -qx 'start: board-claude-sonnet-5-5 on claude-sonnet-5-5' <<< "$out"
+check "the other on the planner's, $OPUS" grep -qx "start: board-$OPUS on $OPUS" <<< "$out"
+check "Claude Code was asked for claude-sonnet-5-5 in the one worktree" grep -qE "^[^ ]+ claude-sonnet-5-5  board $D-swarm-board-claude-sonnet-5-5 " "$FAKE/log"
+check "and for $OPUS in the other" grep -qE "^[^ ]+ $OPUS  board $D-swarm-board-$OPUS " "$FAKE/log"
+check "no worker was started on the older Opus" bash -c "! grep -q 'claude-opus-5-5' '$FAKE/log'"
+
+scenario "The kit says which Claude Code the new Opus needs"
+O=$TMP/opus-js/.claude/orchestra.md
+check "the orchestra: opus means Opus 5.6 from Claude Code 2.1.354" says "$O" '`opus` means Opus 5.6 from Claude Code 2.1.354'
+check "the orchestra: the planner needs that version or a later one" says "$O" "**The planner's model needs Claude Code 2.1.354 or later**"
+check "a java project's orchestra says the same" says "$TMP/opus-java/.claude/orchestra.md" '`opus` means Opus 5.6 from Claude Code 2.1.354'
+check "the README gives the planner Opus 5.6" grep -qF '| `planner` | Opus 5.6 |' "$KIT/README.md"
+check "and the Claude Code it needs" says "$KIT/README.md" 'which needs **Claude Code 2.1.354 or later**'
+check "the README names no agent on Opus 5.5" bash -c "! grep -qE '^\| .* \| Opus 5\.5 \|' '$KIT/README.md'"
+check "the design document gives the planner Opus 5.6" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'claude-opus-5-6'
+check "in its words too" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Opus 5.6 plans'
+check "the design document says which Claude Code that needs" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Claude Code 2.1.354 or later'
+V=$KIT/docs/claude-code-version.txt
+check "the live check last passed on Claude Code 2.1.354 or later ($(cut -f1 "$V"))" test "$(printf '%s\n' 2.1.354 "$(cut -f1 "$V")" | sort -V | head -n1)" = 2.1.354
+
+# planner_project <dir> [model]: a js project made by the kit, with an approved story committed
+# on its task branch (tally-history) for the planner to plan. With a model, the project's
+# planner and its orchestra's row are moved to that model together, in that project only.
+planner_project() {
+  local d=$1 model=${2:-}
+  init --type js "$d" "Tally" >/dev/null 2>&1 || return 1
+  (cd "$d" && git add -A && git commit -qm "Start from the Claude starter kit" && git switch -qc tally-history) >/dev/null 2>&1 || return 1
+  cat > "$d/tests/stories/tally-history.feature" <<'EOF'
+Feature: A history of saved tallies
+  Ada counts things in batches. She can save the count she has reached and start again from
+  nothing, and she sees her last saved tallies under the counter, newest first. A saved tally
+  can be brought back as the current count. The tallies are kept when she closes the page and
+  comes back. Numbers chosen: at most 5 tallies are kept (the oldest is dropped when a sixth
+  is saved); a count of nothing cannot be saved; while no tally is saved the list reads
+  "No tallies saved yet."; bringing a tally back leaves the list as it is.
+
+  Background:
+    Given Ada Okafor opens the app
+
+  Scenario: A count is saved and the counter starts again
+    When she clicks Count 3 times
+    And she clicks Save tally
+    Then the page says "Nothing counted yet."
+    And the saved tallies read "3"
+
+  Scenario: Nothing counted cannot be saved
+    Then she cannot click Save tally
+    When she clicks Count 1 time
+    Then she can click Save tally
+
+  Scenario: Only the last five tallies are kept, newest first
+    When she saves tallies of 1, 2, 3, 4, 5 and 6
+    Then the saved tallies read "6, 5, 4, 3, 2"
+
+  Scenario: A saved tally is brought back
+    When she saves tallies of 4 and 7
+    And she clicks the saved tally 4
+    Then the count is 4
+    And the page says "Counted 4 times."
+    And the saved tallies read "7, 4"
+
+  Scenario: The tallies are still there when she comes back
+    When she saves tallies of 2 and 9
+    And she closes the page and opens the app again
+    Then the saved tallies read "9, 2"
+
+  Scenario: The list says so while it is empty
+    Then the saved tallies read "No tallies saved yet."
+EOF
+  (cd "$d" && git add -A && git commit -qm "Story: A history of saved tallies (approved by the owner)") >/dev/null 2>&1 || return 1
+  [ -z "$model" ] && return 0
+  sed -i "s/^model: .*/model: $model/" "$d/.claude/agents/planner.md"
+  sed -i "s/^| \`planner\` | \`[^\`]*\`/| \`planner\` | \`$model\`/" "$d/.claude/orchestra.md"
+  git -C "$d" commit -qam "The planner is tried on $model" >/dev/null 2>&1
+}
+# kit_sum: one line that changes when any file of the kit does
+kit_sum() { (cd "$KIT" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha1sum | sha1sum); }
+
+# planner_live <dir> <model>: one real session in the scratch project. Haiku only conducts: it
+# starts the planner by name, so the planner runs on the model its file names, and repeats its
+# summary. A probe beside the project's own hooks records what each hook is sent.
+planner_live() {
+  local P=$1/proj model=$2 L=$1 probe G before
+  KIT_BEFORE=$(kit_sum)
+  planner_project "$P" "$model"
+  cat > "$P/.claude/hooks/probe.sh" <<'EOF'
+#!/usr/bin/env bash
+in=$(cat)
+jq -c '{e: .hook_event_name, agent_type, tool: .tool_name, agent: .tool_input.subagent_type, file: .tool_input.file_path, cmd: .tool_input.command}' <<< "$in" >> "$PROBE_DIR/probe.log"
+exit 0
+EOF
+  chmod +x "$P/.claude/hooks/probe.sh"
+  probe='{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/probe.sh"}]}'
+  jq --argjson p "$probe" '.hooks.PreToolUse += [$p] | .hooks.PostToolUse = ((.hooks.PostToolUse // []) + [$p]) | .hooks.SubagentStop += [$p]' \
+    "$P/.claude/settings.json" > "$L/s.json" && cp "$L/s.json" "$P/.claude/settings.json"
+  (cd "$P" && git add -A && git commit -qm "A probe for the live check") >/dev/null 2>&1
+  PLANNER_MODEL_RAN=$(field "$P/.claude/agents/planner.md" model)
+  PLANNER_HEAD=$(git -C "$P" rev-parse HEAD)
+  PLANNER_AGENTS=$(cd "$P" && .claude/check-agents.sh 2>&1); PLANNER_AGENTS_RC=$?
+  G=$L/probe.log; : > "$G"
+  echo "live-planner: one real Claude Code session: Haiku starts the planner, which plans on $PLANNER_MODEL_RAN (three or four minutes)..."
+  # The scratch folder was never trusted, so its own allow rules don't apply to a headless run:
+  # what the planner needs is allowed here, and its hooks still hold it to docs/plans/ and to
+  # git log, diff and status. Where Claude Code also ignores an untrusted folder's hooks (a
+  # cloud container does), naming the settings file applies them; where it reads them anyway,
+  # the same handler from two files runs once.
+  (cd "$P" && PROBE_DIR=$L timeout 1200 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. Start the "planner" subagent with this prompt: "The owner approved the story tests/stories/tally-history.feature on this branch (tally-history). Plan it as your instructions say: write docs/plans/tally-history.md and docs/plans/tally-history.json, then give your summary." When it finishes, report its summary verbatim and stop. Do not write or change any file yourself, do not load any skill, and do not start any other agent.' \
+    --model haiku --max-turns 10 --output-format json --settings "$P/.claude/settings.json" \
+    --allowedTools "Agent,Skill,Read,Glob,Grep,Write,Edit,Bash(git log:*),Bash(git diff:*),Bash(git status:*)" > "$L/result.json" 2> "$L/err.txt")
+}
+# The checks of a real planner run, the same whichever model planned.
+planner_checks() {
+  local P=$1/proj L=$1 G=$1/probe.log J=$1/proj/docs/plans/tally-history.json
+  psent() { jq -c "select($1)" "$G" 2>/dev/null; }
+  plive() {
+    local what=$1; shift
+    if "$@" >/dev/null 2>&1; then ok; return; fi
+    bad "$what"
+    echo "  what the planner reached for: $(jq -r 'select(.agent_type == "planner" and .e == "PreToolUse") | .tool + " " + (.file // .cmd // "")' "$G" 2>/dev/null | tail -n 12 | paste -sd';' -)"
+    echo "  files changed: $(git -C "$P" status --porcelain --untracked-files=all | paste -sd';' -)"
+    echo "  the session said: $(jq -r '.result // empty' "$L/result.json" 2>/dev/null | head -c 600)$(head -c 400 "$L/err.txt")"
+  }
+  plive "the session ran" jq -e '.subtype == "success"' "$L/result.json"
+  plive "the session started the planner by name" test -n "$(psent '.e == "PreToolUse" and .agent_type == null and .tool == "Agent" and .agent == "planner"')"
+  plive "and the planner worked: its tools reached the hooks under its name" test -n "$(psent '.e == "PreToolUse" and .agent_type == "planner"')"
+  plive "no other agent was started" test -z "$(psent '.agent_type != null and .agent_type != "planner"')"
+  plive "the planner ran on the model its file names ($PLANNER_MODEL_RAN; ran: $(jq -r '.modelUsage // {} | keys | join(", ")' "$L/result.json" 2>/dev/null))" jq -e --arg m "$PLANNER_MODEL_RAN" '.modelUsage | has($m)' "$L/result.json"
+  plive "it wrote the spec" test -s "$P/docs/plans/tally-history.md"
+  plive "and the task graph" jq -e '.tasks | type == "array" and length > 0' "$J"
+  plive "nothing outside docs/plans/ was written" test -z "$(git -C "$P" status --porcelain --untracked-files=all | grep -v '^.. docs/plans/')"
+  plive "and nothing was committed" test "$(git -C "$P" rev-parse HEAD)" = "$PLANNER_HEAD"
+  plive "the swarm scripts accept the plan" bash -c "cd '$P' && HERE=\$PWD && . .claude/swarm-lib.sh && swarm_load_plan docs/plans/tally-history.json"
+  plive "the plan names its spec" jq -e '.spec == "docs/plans/tally-history.md"' "$J"
+  plive "every task has an id, a prompt and files it owns" jq -e 'all(.tasks[]; (.id | type == "string") and (.prompt | type == "string") and (.owns | type == "array" and length > 0))' "$J"
+  plive "and no file has two owners" jq -e '[.tasks[].owns[]] | length == (unique | length)' "$J"
+  plive "no file of the kit was changed" test "$(kit_sum)" = "$KIT_BEFORE"
+  echo "live-planner: the models that ran: $(jq -r '.modelUsage // {} | keys | join(", ")' "$L/result.json" 2>/dev/null); the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null); the plan has $(jq -r '.tasks | length' "$J" 2>/dev/null || echo "?") task(s)."
+}
+
+scenario "The real planner is run only on request"
+check "the head of test-kit.sh says what --live-planner runs" grep -q '^#   ./test-kit.sh --live-planner  also have the real planner plan an approved story' "$KIT/test-kit.sh"
+check "and what it costs" bash -c "sed -n '1,/^set -u\$/p' '$KIT/test-kit.sh' | grep -qF 'about a dollar on Opus'"
+check "the kit's CLAUDE.md says when to run it" says "$KIT/CLAUDE.md" "\`--live-planner\` has the real planner plan an approved story, about a dollar on Opus: run it when the planner's file or its model changes"
+check "and how to try another model first" says "$KIT/CLAUDE.md" 'with `PLANNER_MODEL=<id>` to try a model on the planner'"'"'s job before the job is moved to it'
+check "GitHub's run never asks for it" bash -c "! grep -q -- '--live' '$KIT/.github/workflows/test-kit.yml'"
+[ -n "$LIVE_PLANNER" ] || check "no real planner session without --live-planner" test ! -e "$TMP/live-planner"
+
+scenario "Live, the real planner plans an approved story on its own model"
+# In every run, with no model called: the scratch project is what the real session would be given.
+PP=$TMP/planner-own; planner_project "$PP"
+check "a js project made by the kit, on its task branch" test "$(git -C "$PP" branch --show-current)" = tally-history -a -f "$PP/js/main.js"
+check "with the approved story as the branch's last commit" test "$(git -C "$PP" log -1 --format=%s -- tests/stories/tally-history.feature)" = "Story: A history of saved tallies (approved by the owner)"
+check "nothing left uncommitted" test -z "$(git -C "$PP" status --porcelain)"
+check "its planner is the kit's, on the model its file names" test "$(field "$PP/.claude/agents/planner.md" model)" = "$(field "$KIT/template/common/.claude/agents/planner.md" model)"
+check "no plan yet" test ! -e "$PP/docs/plans/tally-history.json"
+# the real session's own command line (not these checks' quotes of it)
+planner_cmd=$(grep -E '^ +\(cd "\$P" && PROBE_DIR=\$L timeout 1200 ' "$KIT/test-kit.sh")
+check "the session is told to start the planner by name" grep -qF 'Start the "planner" subagent with this prompt' <<< "$planner_cmd"
+check "and to write nothing itself" grep -qF 'Do not write or change any file yourself' <<< "$planner_cmd"
+if [ -n "$LIVE_PLANNER" ] && [ -z "$REAL_CLAUDE" ]; then
+  echo "skip: --live-planner needs Claude Code (claude) on this machine; none found"
+elif [ -n "$LIVE_PLANNER" ] && [ -z "${PLANNER_MODEL:-}" ]; then
+  mkdir -p "$TMP/live-planner"; planner_live "$TMP/live-planner" ""
+  planner_checks "$TMP/live-planner"
+fi
+
+scenario "A model is tried on the planner's job before the job is moved to it"
+# In every run: moving the scratch project's planner changes that project and nothing of the kit.
+TRY=claude-haiku-5-5; KIT_BEFORE=$(kit_sum)
+PT=$TMP/planner-try; planner_project "$PT" "$TRY"
+check "the scratch project's planner names that model" test "$(field "$PT/.claude/agents/planner.md" model)" = "$TRY"
+check "and so does its orchestra's table" test "$(table_row "$PT" planner)" = "planner|$TRY|"
+out=$(cd "$PT" && .claude/check-agents.sh 2>&1); rc=$?
+check "its agents check passes ($out)" test $rc -eq 0
+check "the move is committed, the story before it" test "$(git -C "$PT" log -2 --format=%s | paste -sd'|' -)" = "The planner is tried on $TRY|Story: A history of saved tallies (approved by the owner)"
+check "no file of the kit is changed" test "$(kit_sum)" = "$KIT_BEFORE"
+check "the kit's own planner still names $OPUS" test "$(field "$KIT/template/common/.claude/agents/planner.md" model)" = "$OPUS"
+if [ -n "$LIVE_PLANNER" ] && [ -n "${PLANNER_MODEL:-}" ] && [ -n "$REAL_CLAUDE" ]; then
+  mkdir -p "$TMP/live-planner"; planner_live "$TMP/live-planner" "$PLANNER_MODEL"
+  check "the scratch project's planner names $PLANNER_MODEL" test "$PLANNER_MODEL_RAN" = "$PLANNER_MODEL"
+  check "and so does its orchestra's table" test "$(table_row "$TMP/live-planner/proj" planner)" = "planner|$PLANNER_MODEL|"
+  check "its agents check passes ($PLANNER_AGENTS)" test "$PLANNER_AGENTS_RC" -eq 0
+  planner_checks "$TMP/live-planner"
+fi
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
