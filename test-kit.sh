@@ -23,6 +23,8 @@
 #                             PLANNER_MODEL=<full model id> tries that model on the planner's
 #                             job instead, in the scratch project only: the way to try a model
 #                             before the job is moved to it. No file of the kit is changed.
+#                             PLANNER_OUT=<folder> keeps the plan and the planner's summary
+#                             there, since a plan's worth shows only when it is read.
 # Exit code 0 = all passed.
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
@@ -3166,11 +3168,17 @@ planner_checks() {
   plive "and no file has two owners" jq -e '[.tasks[].owns[]] | length == (unique | length)' "$J"
   plive "no file of the kit was changed" test "$(kit_sum)" = "$KIT_BEFORE"
   echo "live-planner: the models that ran: $(jq -r '.modelUsage // {} | keys | join(", ")' "$L/result.json" 2>/dev/null); the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null); the plan has $(jq -r '.tasks | length' "$J" 2>/dev/null || echo "?") task(s)."
+  # The scratch project goes when this script ends; the plan is kept only where the owner asks.
+  if [ -n "${PLANNER_OUT:-}" ] && mkdir -p "$PLANNER_OUT" && cp "$P/docs/plans/tally-history.md" "$P/docs/plans/tally-history.json" "$PLANNER_OUT/" 2>/dev/null; then
+    jq -r '.result // empty' "$L/result.json" > "$PLANNER_OUT/summary.txt" 2>/dev/null
+    echo "live-planner: the plan (tally-history.md and .json) and the planner's summary (summary.txt) are kept in $PLANNER_OUT."
+  fi
 }
 
 scenario "The real planner is run only on request"
 check "the head of test-kit.sh says what --live-planner runs" grep -q '^#   ./test-kit.sh --live-planner  also have the real planner plan an approved story' "$KIT/test-kit.sh"
 check "and what it costs" bash -c "sed -n '1,/^set -u\$/p' '$KIT/test-kit.sh' | grep -qF 'about a dollar on Opus'"
+check "and how to keep the plan, to read it" bash -c "sed -n '1,/^set -u\$/p' '$KIT/test-kit.sh' | grep -qF 'PLANNER_OUT=<folder> keeps the plan'"
 check "the kit's CLAUDE.md says when to run it" says "$KIT/CLAUDE.md" "\`--live-planner\` has the real planner plan an approved story, about a dollar on Opus: run it when the planner's file or its model changes"
 check "and how to try another model first" says "$KIT/CLAUDE.md" 'with `PLANNER_MODEL=<id>` to try a model on the planner'"'"'s job before the job is moved to it'
 check "GitHub's run never asks for it" bash -c "! grep -q -- '--live' '$KIT/.github/workflows/test-kit.yml'"

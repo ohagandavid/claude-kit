@@ -90,7 +90,8 @@ Opus 5.6's first every time (`tests/stories/opus-5-6.feature` has the numbers).
 js project, plans an approved story, and the checks are that it ran on the model its file
 names, wrote the spec and the task graph and nothing outside `docs/plans/`, and that the swarm
 scripts accept the plan. `PLANNER_MODEL=<id> ./test-kit.sh --no-gradle --live-planner` tries
-another model on the job first, in the scratch project only, before any file of the kit moves.
+another model on the job first, in the scratch project only, before any file of the kit moves,
+and `PLANNER_OUT=<folder>` keeps the plan there to be read.
 
 Inside a session a hook (`.claude/hooks/own-files.sh`) checks every Edit and Write before it happens: an implementer or designer claims its task (`.claude/own-task.sh <plan> <task-id>`, or `--files a,b`) and may then edit only that task's files, never the contract; the planner keeps to `docs/plans/`, the story-writer to `tests/stories/`, the doc-writer to `docs/`; swarm workers are claimed by `swarm.sh`; the main session is free unless it claims a task.
 
