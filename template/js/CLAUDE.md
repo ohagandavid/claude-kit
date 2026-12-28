@@ -138,18 +138,32 @@ the orchestra's table (section 7), which `.claude/check-agents.sh` holds to the 
 - **Look an API up before you guess at it.** The Context7 server (`.mcp.json`) has the
   documentation of the libraries in `package.json`, such as Cucumber, Playwright and jsdom:
   resolve the library, then ask about the version `package.json` pins. What the project's
-  code already shows needs no lookup.
-- **What a lookup sends.** Context7's service gets the library's name and your question, word
-  for word, and nobody is asked first. So keep the question general: none of this project's
-  code, no key or password, and nobody's name goes in it. Nothing enforces that but you.
+  code already shows needs no lookup. The rule `.claude/rules/context7.md` and the skill
+  `context7-mcp` are Context7's own words and stay as they are; where they say something
+  else, this file wins.
+- **Signing in to Context7 is the owner's.** The server is Context7's own, and it answers
+  only someone who has signed in. The owner does that once on each machine: open the project
+  in Claude Code, type `/mcp`, choose context7, then "Authenticate". On a machine without a
+  browser: open the project in Claude Code once, leave it, and run
+  `claude mcp login context7` in its folder. The sign-in covers every project and swarm
+  worker on that machine, and it can run out. Never sign in yourself, and never ask for a
+  key or a password.
+- **What a lookup sends.** Context7's service gets the library's name and your question,
+  word for word, and nobody is asked first. Lookups are made, and counted, under the account
+  that signed in, and every session connects to Context7 when it starts, before anything is
+  looked up. So keep the question general: none of this project's code, no key or password,
+  and nobody's name goes in it. The same holds for whatever other tools the owner has turned
+  on at Context7, such as the one that sends it feedback. Nothing enforces that but you.
 - **Switching Context7 off.** The owner moves `context7` from `enabledMcpjsonServers` to
   `disabledMcpjsonServers` in `.claude/settings.json`. Taking it out of the first list is not
   enough: a headless session starts the server anyway. The agents then work on without it.
-- **No Context7 tools in your list?** A cloud session that does not start the project's
-  servers has Context7 only through the Context7 connector, which the owner connects once on
-  claude.ai. Without it, or when it does not answer, read the library as it is installed in
-  the project (`node_modules/`, after `npm ci`), or say that you are guessing. Never say an
-  API was looked up when it was not.
+- **No Context7 tools in your list?** Where nobody has signed in, or the sign-in has run
+  out, say in one line that Context7 needs the owner to sign in, and work on. A cloud
+  session that does not start the project's servers has Context7 only through the Context7
+  connector, which the owner connects once on claude.ai. Nobody can sign in from a cloud
+  session. Without Context7, or when it does not answer, read the library as it is installed
+  in the project (`node_modules/`, after `npm ci`), or say that you are guessing. Never say
+  an API was looked up when it was not.
 - New feature → new story in `tests/stories/*.feature` (see `tests/README.md`), and unit
   tests for every function it adds ("Unit tests", above).
 - If a tool is missing from the container, add it to `.devcontainer/Dockerfile`, and an

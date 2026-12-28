@@ -38,7 +38,12 @@ into a new project, so these rules and `.claude/` here never reach one.
   `docker-build-strategies` skill loaded (the `docker-skills` plugin, from
   github.com/docker/skills, which new projects ask for too); a comment beside the line says why
   wherever it differs from a rule on purpose, and `./test-kit.sh --full` proves the change.
+- **Look an API up before you guess at it**: this folder has Context7's server, rule and skill
+  too (`.mcp.json`, `.claude/`), the same as a new project's, and what
+  `template/js/CLAUDE.md` says of Context7 (section 2) holds here as well: the owner signs in,
+  a question stays general, and a session without a sign-in says so and works on.
 - **When Claude Code has moved on**: the `/claude-code-upgrade-check` skill compares its
   version with `docs/claude-code-version.txt` (the version the live check last passed on)
-  and, with the owner's OK, runs the live check again.
+  and, with the owner's OK, runs the live check again; it also compares the Context7 rule and
+  skill with what Context7's setup writes now.
 - A new project type: the `/add-project-type` skill.

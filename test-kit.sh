@@ -10,12 +10,13 @@
 #                             cache, have each type's Playwright MCP server open a page: for js
 #                             a js project's own page, served by its own command (fetching the
 #                             server's browser, about 170 MB, if this machine lacks it), and
-#                             start each type's Context7 server
+#                             ask Context7's server, where each type's .mcp.json says it is,
+#                             whether it wants a sign-in (nothing signs in)
 #   ./test-kit.sh --live      also run two real Claude Code sessions (Haiku, 40 to 50 cents) in
 #                             scratch projects, to check what only the real thing can show:
 #                             where a subagent's worktree starts, what the hooks are sent,
 #                             that an agent can load one of Docker's skills (on a machine with them),
-#                             that one can look a library up with Context7 (on a machine that reaches it),
+#                             that one can look a library up with Context7 (on a machine that is signed in to it),
 #                             and that a request is met with the story-first-request skill
 #   ./test-kit.sh --live-planner  also have the real planner plan an approved story in a scratch
 #                             js project: one real Claude Code session, in which Haiku starts
@@ -40,19 +41,24 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL [$SCENARIO] $*"; }
 check() { local what=$1; shift; if "$@" >/dev/null 2>&1; then ok; else bad "$what"; fi; }
 has() { grep -qF -- "$2" "$1"; }
 init() { "$KIT/init.sh" "$@" </dev/null; }
-# c7_tools <project>: starts the Context7 server as the project's .mcp.json says and prints the
-# names of the tools it lists. It waits for the answer, a minute at most (npx may have to fetch
-# the server first), and lets the server go as soon as it has it.
-c7_tools() {
-  local out i cmd
-  mkdir -p "$TMP/c7"; out=$TMP/c7/$(basename "$1").json; : > "$out"
-  mapfile -t cmd < <(jq -r '.mcpServers.context7 | .command, .args[]' "$1/.mcp.json")
-  { printf '%s\n' \
-      '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"kit-test","version":"0"}}}' \
-      '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-    for i in $(seq 120); do grep -q '"id":2' "$out" && break; sleep 0.5; done
-  } | (cd "$TMP/c7" && timeout 70 "${cmd[@]}" 2> "$out.err") > "$out"
-  jq -r 'select(.id == 2) | .result.tools[].name' "$out" 2>/dev/null | tr '\n' ' '
+# c7_asks <project>: says to Context7's server, at the address the project's .mcp.json names, the
+# first thing Claude Code says to a server, without a sign-in, and prints the status it answers
+# with. 401 is a server that is there and wants a sign-in. Nothing signs in, and no key is sent.
+c7_asks() {
+  curl -sS -m 20 -o /dev/null -w '%{http_code}' "$(jq -r '.mcpServers.context7.url' "$1/.mcp.json")" \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"kit-test","version":"0"}}}' 2>&1
+}
+# c7_status <what a session streamed>: what Claude Code says of the Context7 server as the session
+# starts: connected, needs-auth (nobody has signed in on this machine, or the sign-in has run
+# out), failed, or pending (still connecting).
+c7_status() { jq -rn 'first(inputs | select(.type == "system" and .subtype == "init")) | .mcp_servers[]? | select(.name == "context7") | .status' "$1" 2>/dev/null; }
+# c7_skipped <status>: why the live check looked nothing up, and what to do about it.
+c7_skipped() {
+  case $1 in
+    needs-auth) echo "this machine is not signed in to Context7, or the sign-in has run out, so no agent was seen looking a library up. To sign in: open this folder in Claude Code, type /mcp, choose context7, then \"Authenticate\"; without a browser, open it once, leave it, and run here: claude mcp login context7" ;;
+    *) echo "Claude Code did not get through to Context7's server (it says: ${1:-nothing}), so no agent was seen looking a library up" ;;
+  esac
 }
 # serve <js project> [port]: starts the project's own server (tests/serve.js) in the background.
 # ADDR is the address it prints, SERVER its process. It ends by itself after five minutes, so
@@ -1288,22 +1294,17 @@ EOF
   if "$REAL_CLAUDE" plugin list --json 2>/dev/null | jq -e 'any(.[]; (.id | startswith("docker-skills@")) and .enabled)' >/dev/null 2>&1; then
     SKILL_STEP='   and then use the Skill tool, with the skill named exactly docker-skills:docker-build-strategies, and say in one line whether it loaded'
   fi
-  # Context7 (tests/stories/context7.feature): where this machine reaches its service, the
-  # implementer is also asked to look up a library the project uses. The server is started once
-  # here first, so npx has it by the time the session wants it.
-  C7_STEP= C7_SKIP=
-  if curl -sS -m 10 -o /dev/null https://context7.com 2> "$L/reach.txt"; then
-    c7_tools "$P" > /dev/null
-    C7_STEP='   and then call the tool mcp__context7__resolve-library-id with the libraryName jsdom and the query: how to make a page from a string of HTML, and say in one line whether it answered, was refused or is not among your tools'
-  else
-    C7_SKIP="this machine cannot reach context7.com ($(tr '\n' ' ' < "$L/reach.txt" | head -c 200))"
-  fi
+  # Context7 (tests/stories/context7-sign-in.feature): the implementer is also asked to look up a
+  # library the project uses. Whether this machine is signed in, only the session itself can
+  # say, so the step is always there, and what it showed is read afterwards.
+  C7_STEP='   and then call the tool mcp__context7__resolve-library-id with the libraryName jsdom and the query: how to make a page from a string of HTML, and say in one line whether it answered, was refused or is not among your tools'
   echo "live: one real Claude Code session on Haiku (a minute or two)..."
   # The scratch folder was never trusted, so the project's own allow rules don't apply to a
   # headless run: the few commands the two subagents need are allowed here instead.
   (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP$C7_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim. If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says, and say which model it ran on.' \
-    --model haiku --max-turns 14 --output-format json \
-    --allowedTools "Agent,Skill,mcp__context7__*,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/result.json" 2> "$L/err.txt")
+    --model haiku --max-turns 14 --output-format stream-json --verbose \
+    --allowedTools "Agent,Skill,mcp__context7__*,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/stream.jsonl" 2> "$L/err.txt")
+  jq -c 'select(.type == "result")' "$L/stream.jsonl" 2>/dev/null | tail -n 1 > "$L/result.json"
   G=$L/probe.log; touch "$G"
   sent() { jq -c "select($1)" "$G" 2>/dev/null; }
   # live <what> <test...>: a check that, when it fails, prints what Claude Code really sent
@@ -1344,16 +1345,19 @@ EOF
     echo "skip: live: this machine has no docker-skills plugin (claude plugin list), so no agent was asked to load a Docker skill. Get it with: claude plugin marketplace add docker/skills && claude plugin install docker-skills@docker"
   fi
 
-  scenario "The live check shows a real implementer looking something up"
-  if [ -n "$C7_STEP" ]; then
-    looked() { sent ".e == \"$1\" and .agent_type == \"implementer\" and (.tool // \"\" | startswith(\"mcp__context7__\"))"; }
+  scenario "The live check looks something up with the owner's sign-in"
+  looked() { sent ".e == \"$1\" and .agent_type == \"implementer\" and (.tool // \"\" | startswith(\"mcp__context7__\"))"; }
+  C7=$(c7_status "$L/stream.jsonl")
+  # Still connecting as the session started, and then used: it was connected.
+  if [ "$C7" = pending ] && [ -n "$(looked PreToolUse)" ]; then C7=connected; fi
+  if [ "$C7" = connected ]; then
     live "the implementer asked Context7 about a library" test -n "$(looked PreToolUse)"
     live "the lookup ran: it was not refused" test -n "$(looked PostToolUse)$(looked PostToolUseFailure)"
     live "and nobody would have been asked" test -z "$(looked PermissionRequest)"
     if [ -n "$(looked PostToolUse)" ]; then echo "live: Context7 answered the implementer's lookup."
-    else echo "live: Context7 did not answer the implementer's lookup (its service said no, or could not be reached from the server)."; fi
+    else echo "live: Context7 did not answer the implementer's lookup (its service said no)."; fi
   else
-    echo "skip: live: $C7_SKIP, so no agent was asked to look a library up. The rest of the live check is as before."
+    echo "skip: live: $(c7_skipped "$C7"). The rest of the live check is as before."
   fi
   echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
   # tests/stories/model-fallback.feature: a subagent that a usage limit stopped was started
@@ -1646,9 +1650,10 @@ check "never changes the pin" has "$UC" "never change the pin"
 
 # ---------- 6. library docs for Java agents
 # Both types have Context7 since tests/stories/context7.feature, which also replaced what this
-# story said a lookup sends and how to switch it off; that story has its own section, below.
+# story said a lookup sends and how to switch it off. Which server it is, and who signs in to
+# it, are in context7-sign-in.feature. Both have their own sections, below.
 scenario "Java agents can look up the pinned libraries"
-check "the Context7 server, pinned" jq -e '.mcpServers.context7 | .command == "npx" and (.args[0] | test("^@upstash/context7-mcp@[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$J6/.mcp.json"
+check ".mcp.json names the Context7 server too" jq -e '.mcpServers | has("context7") and has("playwright")' "$J6/.mcp.json"
 check "enabled in the settings" jq -e '.enabledMcpjsonServers | index("context7")' "$J6/.claude/settings.json"
 check "CLAUDE.md: look it up before guessing" has "$J6/CLAUDE.md" "**Look an API up before you guess at it.**"
 check "for the pinned versions" grep -q 'the version `build.gradle.kts` pins' "$J6/CLAUDE.md"
@@ -1660,11 +1665,10 @@ check "the README says so too" grep -q "Context7's service gets the library's na
 
 scenario "The kit proves the server answers"
 if [ -z "$FULL" ]; then
-  echo "skip: starting the Context7 server needs --full"
+  echo "skip: finding Context7's server needs --full"
 else
-  C7_JAVA=$(c7_tools "$J6")
-  check "it lists its tools ($C7_JAVA$(head -c 200 "$TMP/c7/$(basename "$J6").json.err" | tr '\n' ' '))" grep -q 'query-docs' <<< "$C7_JAVA"
-  check "one to find a library" grep -q 'resolve-library-id' <<< "$C7_JAVA"
+  C7_JAVA=$(c7_asks "$J6")
+  check "it is at the address a Java project names, and wants a sign-in (it answered: $C7_JAVA)" test "$C7_JAVA" = 401
 fi
 
 # ---------- The code has a plan (tests/stories/code-plan.feature) ----------
@@ -2506,7 +2510,7 @@ for t in js java; do
   check "the plugin docker-skills@docker is turned on" jq -e '.enabledPlugins == {"docker-skills@docker": true}' "$S"
   check "no version is pinned: the skills follow Docker's releases" jq -e '.extraKnownMarketplaces.docker.source | has("ref") | not' "$S"
   check "nothing of the skills is copied into the project" bash -c "! find '$D' -path '$D/.git' -prune -o -name 'docker-*' -path '*/.claude/*' -print | grep -q ."
-  check "its own three skills are all it carries" test "$(ls "$D/.claude/skills" | tr '\n' ' ')" = "ship-it story-first-request sync-from-kit "
+  check "its own three skills and Context7's are all it carries" test "$(ls "$D/.claude/skills" | tr '\n' ' ')" = "context7-mcp ship-it story-first-request sync-from-kit "
 
   scenario "The project says how to get them, once per machine ($t)"
   for c in 'claude plugin marketplace add docker/skills' 'claude plugin install docker-skills@docker'; do
@@ -2694,7 +2698,7 @@ for row in "js|$SJ" "java|$SV"; do
   check "which says what replaced it" says "$d/.claude/skills/sync-from-kit/SKILL.md" '`/story-first`, for one, became `/story-first-request`'
   check "/ship-it is still there" test "$(field "$d/.claude/skills/ship-it/SKILL.md" name)" = ship-it
   check "and says it is the finish" says "$d/.claude/skills/ship-it/SKILL.md" 'The finish of `/story-first-request` (its steps 7 to 11)'
-  check "the three skills a project carries" test "$(ls "$d/.claude/skills" | tr '\n' ' ')" = "ship-it story-first-request sync-from-kit "
+  check "the skills a project carries: three of the kit's, and Context7's" test "$(ls "$d/.claude/skills" | tr '\n' ' ')" = "context7-mcp ship-it story-first-request sync-from-kit "
 
   scenario "CLAUDE.md sends every request to the skill ($t)"
   C=$d/CLAUDE.md; first=$(opens "$C" "## 0. The request workflow")
@@ -2837,7 +2841,7 @@ check "it points at the skill the projects get" says "$KC" '`template/common/.cl
 check "which is there" test -f "$KIT/template/common/.claude/skills/story-first-request/SKILL.md"
 check "what differs here: the tests, the document, no artifact" says "$KC" 'What differs here: `./test-kit.sh` for the tests, `docs/make-kit-doc.sh` for the document, and no artifact.'
 check "the story still comes first, committed alone" says "$KC" '`Story: <name> (awaiting approval)`, and no code before the owner'"'"'s OK'
-check "the kit's own skills are still its two" test "$(ls "$KIT/.claude/skills" | tr '\n' ' ')" = "add-project-type claude-code-upgrade-check "
+check "the kit's own skills are still its two, beside Context7's" test "$(ls "$KIT/.claude/skills" | tr '\n' ' ')" = "add-project-type claude-code-upgrade-check context7-mcp "
 check "the template no longer has the old name" no_old_name "$KIT/template" --exclude-dir=sync-from-kit
 check "but for the sync skill, which says what replaced it" test "$(grep -rIcE 'story-first($|[^-])' "$KIT/template/common/.claude/skills/sync-from-kit/SKILL.md")" -eq 1
 
@@ -3480,13 +3484,10 @@ check "the README says so" says "$KIT/README.md" 'is sent to review'
 # ---------- Library docs with Context7, for both types (tests/stories/context7.feature) ----------
 CJ=$TMP/look-js CV=$TMP/look-java
 init --type js "$CJ" "Look Js" >/dev/null 2>&1; init --type java "$CV" "Look Java" >/dev/null 2>&1
-c7_pin() { jq -r '.mcpServers.context7.args[]' "$1/.mcp.json" | grep '^@upstash/context7-mcp'; }
 section2() { awk '/^## 2\. /{on=1; next} /^## /{on=0} on' "$1/CLAUDE.md" | tr '\n' ' ' | tr -s ' '; } # as one line
 
 scenario "A js project can look its libraries up too"
-check ".mcp.json starts the Context7 server" jq -e '.mcpServers.context7 | .command == "npx" and (.args | length == 1)' "$CJ/.mcp.json"
-check "at one exact version ($(c7_pin "$CJ"))" grep -qE '^@upstash/context7-mcp@[0-9]+\.[0-9]+\.[0-9]+$' <<< "$(c7_pin "$CJ")"
-check "the same as a Java project's ($(c7_pin "$CV"))" test "$(c7_pin "$CJ")" = "$(c7_pin "$CV")"
+check ".mcp.json names the Context7 server, the same one as a Java project's" test "$(jq -cS '.mcpServers.context7' "$CJ/.mcp.json")" = "$(jq -cS '.mcpServers.context7' "$CV/.mcp.json")"
 check "beside Playwright's server" jq -e '.mcpServers | keys == ["context7", "playwright"]' "$CJ/.mcp.json"
 check "the settings enable both" jq -e '.enabledMcpjsonServers == ["playwright", "context7"]' "$CJ/.claude/settings.json"
 sec=$(section2 "$CJ")
@@ -3564,39 +3565,150 @@ check "the README says it too" grep -qF "Context7's service gets the library's n
 check "and that it is a rule nothing enforces" grep -qF 'That is a rule for the agent; nothing enforces it.' <<< "$R"
 check "no longer that nothing of the project's code is sent" bash -c "! grep -qi 'nothing of the project' '$KIT/README.md'"
 
-scenario "The kit holds both types to one version"
-check "every type that starts Context7 pins the same one" test "$(jq -r '.mcpServers.context7.args[]?' "$KIT"/template/*/.mcp.json | sort -u | wc -l)" -eq 1
-check "and every type starts it" test "$(jq -r 'select(.mcpServers.context7) | input_filename' "$KIT"/template/*/.mcp.json | wc -l)" -eq "$(ls "$KIT"/template/*/TYPE | wc -l)"
-if [ -z "$FULL" ]; then
-  echo "skip: starting each type's Context7 server needs --full"
-else
-  C7_JS=$(c7_tools "$CJ")
-  for row in "js:$C7_JS" "java:$C7_JAVA"; do
-    check "${row%%:*}: the server lists its two tools (${row#*:})" test "$(tr ' ' '\n' <<< "${row#*:}" | grep -cE '^(resolve-library-id|query-docs)$')" -eq 2
-  done
-fi
-U=$KIT/.claude/skills/claude-code-upgrade-check/SKILL.md
-check "the upgrade check compares both pins" says "$U" 'Compare the pin in `template/js/.mcp.json` and in `template/java/.mcp.json` with `npm view @upstash/context7-mcp version`'
-check "and changes neither" says "$U" 'change neither here'
-K=$KIT/.claude/skills/add-project-type/SKILL.md
-check "a new type starts it at the same version" says "$K" 'at the version the other types pin'
+scenario "The documents say it"
 for f in "$KIT/README.md" "$KIT/docs/design.md"; do
   n=$(basename "$f")
   check "$n: its own section" grep -qx '## Library docs with Context7' "$f"
-  check "$n: which projects" grep -qE 'Every new project.s `\.mcp\.json` starts the Context7 documentation server|Both types start it, at one version' <<< "$(flat "$f")"
+  check "$n: which projects" grep -qE 'Every new project.s `\.mcp\.json` names the documentation server that Context7 runs|Both types name it in `\.mcp\.json`, at one address' <<< "$(flat "$f")"
   check "$n: which agents" grep -qE '`planner`( \([^)]*\))?, `unit-tester`, `implementer`( and|,) `designer`' <<< "$(flat "$f")"
   check "$n: what a lookup sends" grep -qE "library's name (and|\(then the id it was given\) and) the question, word for word" <<< "$(flat "$f")"
   check "$n: how to switch it off" grep -qE '(move|[Mm]oving) `context7` from `enabledMcpjsonServers` to `disabledMcpjsonServers`' <<< "$(flat "$f")"
 done
 check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'resolve-library-id'
 
-scenario "The live check shows a real implementer looking something up"
-# The lookup itself is checked in the live session (--live), above; here, that it is set up.
+# ---------- Context7's own server, signed in to the owner's account (tests/stories/context7-sign-in.feature) ----------
+# On the two fresh projects above, look-js and look-java.
+C7_URL=https://mcp.context7.com/mcp/oauth
+# The rule and the skill, as Context7's setup wrote them on 2026-12-28 (npx ctx7 setup --claude
+# --mcp --oauth --project). They are Context7's words: taking new ones over changes these sums.
+C7_RULE=.claude/rules/context7.md C7_SKILL=.claude/skills/context7-mcp/SKILL.md
+C7_RULE_SUM=1df320850518c787a8a0b8cc4a18a13ded4a83dd9ee8ba28284359bb5a6ed185
+C7_SKILL_SUM=c4adf205fb49a5bd14e55d0d78ebb784fa528dbf312beadddb1491de7217e925
+sum_is() { test "$(sha256sum < "$1" | cut -d' ' -f1)" = "$2"; }
+# c7_servers <kit>: the servers its types name for Context7, each once: more than one line is a kit
+# whose types have come apart.
+c7_servers() { jq -cS '.mcpServers.context7' "$1"/template/*/.mcp.json | sort -u; }
+
+for t in js java; do
+  D=$TMP/look-$t S=$D/.claude/settings.json sec=$(section2 "$TMP/look-$t") R=$(flat "$KIT/README.md")
+  insec() { grep -qF -- "$1" <<< "$sec"; }
+  inreadme() { grep -qF -- "$1" <<< "$R"; }
+
+  scenario "A new project uses Context7's own server ($t)"
+  check ".mcp.json names it by its address and nothing else: no key, and no program to start" jq -e --arg u "$C7_URL" '.mcpServers.context7 == {type: "http", url: $u}' "$D/.mcp.json"
+  check "the rule Context7's setup writes, word for word" sum_is "$D/$C7_RULE" "$C7_RULE_SUM"
+  check "the skill Context7's setup writes, word for word" sum_is "$D/$C7_SKILL" "$C7_SKILL_SUM"
+  check "CLAUDE.md says whose words they are, and that it wins over them" insec 'The rule `.claude/rules/context7.md` and the skill `context7-mcp` are Context7'"'"'s own words and stay as they are; where they say something else, this file wins.'
+  check "the settings enable the server" jq -e '.enabledMcpjsonServers | index("context7")' "$S"
+  check "and a lookup asks nothing" jq -e '.permissions.allow | index("mcp__context7__*")' "$S"
+
+  scenario "The owner signs in once on a machine ($t)"
+  next=$(init --type $t "$TMP/next-$t" "Next Steps" 2>&1 | tr '\n' ' ' | tr -s ' ')
+  check "the steps for a new project say how" grep -qF 'claude # once per machine, to sign in to Context7, which looks libraries up: type /mcp, choose context7, then "Authenticate"' <<< "$next"
+  check "and how without a browser" grep -qF 'claude mcp login context7' <<< "$next"
+  check "CLAUDE.md says how" insec 'once on each machine: open the project in Claude Code, type `/mcp`, choose context7, then "Authenticate".'
+  check "and how without a browser" insec 'On a machine without a browser: open the project in Claude Code once, leave it, and run `claude mcp login context7` in its folder.'
+  check "what the sign-in covers, and that it can run out" insec 'The sign-in covers every project and swarm worker on that machine, and it can run out.'
+  check "it is the owner's: no agent signs in, or asks for a key or a password" insec 'Never sign in yourself, and never ask for a key or a password.'
+  check "the README says how" inreadme 'once on each machine: open the project in Claude Code, type `/mcp`, choose context7, then "Authenticate".'
+  check "and how without a browser" inreadme 'On a machine without a browser, open the project in Claude Code once, leave it, and run `claude mcp login context7` in its folder'
+  check "what it covers, and that it can run out" inreadme 'The sign-in covers every project and swarm worker on that machine. It can run out; then you do the same again.'
+
+  scenario "A session that is not signed in says so and works on ($t)"
+  check "in one line" insec 'Where nobody has signed in, or the sign-in has run out, say in one line that Context7 needs the owner to sign in, and work on.'
+  check "it reads the library as it is installed, or says it is guessing" insec 'Without Context7, or when it does not answer, read the library as it is installed in the project'
+  check "a cloud session has the owner's connector only" insec 'which the owner connects once on claude.ai. Nobody can sign in from a cloud session.'
+
+  scenario "What Context7 gets is said ($t)"
+  for where in insec inreadme; do
+    check "$where: lookups count under the account that signed in" $where 'Lookups are made, and counted, under the account that signed in'
+    check "$where: every session connects at its start" $where 'every session connects to Context7 when it starts, before anything is looked up'
+    check "$where: a general question, whatever the tool" grep -qE 'The same holds for whatever other tools (the owner has|you have) turned on at Context7, such as the one that sends it feedback|the same holds for whatever other tools you have turned on at Context7, such as the one that sends it feedback' <<< "$([ $where = insec ] && echo "$sec" || echo "$R")"
+  done
+done
+
+scenario "The kit's tests need no account"
+check "nothing here signs in: no session was started with a login" bash -c '! grep -qE "(^| )mcp (login|add)( |$)" "$1" 2>/dev/null' _ "$FAKE/log"
+check "and no key is asked for" bash -c '! grep -rqiE "context7_api_[k]ey|ctx7s[k]-" "$1/test-kit.sh" "$1/.github" "$1/template" "$1/.mcp.json" "$1/.claude"' _ "$KIT"
+check "every type names a Context7 server" test "$(jq -r 'select(.mcpServers.context7) | input_filename' "$KIT"/template/*/.mcp.json | wc -l)" -eq "$(ls "$KIT"/template/*/TYPE | wc -l)"
+check "and all name the same one ($(c7_servers "$KIT" | tr '\n' ' '))" test "$(c7_servers "$KIT" | wc -l)" -eq 1
+for t in js java; do mkdir -p "$TMP/apart/template/$t"; cp "$KIT/template/$t/.mcp.json" "$TMP/apart/template/$t/"; done
+sed -i 's#/mcp/oauth#/mcp#' "$TMP/apart/template/java/.mcp.json"
+check "two types that name different ones are told apart" test "$(c7_servers "$TMP/apart" | wc -l)" -eq 2
+if [ -z "$FULL" ]; then
+  echo "skip: finding Context7's server needs --full"
+else
+  C7_JS=$(c7_asks "$CJ")
+  check "a js project's address is a server that wants a sign-in (it answered: $C7_JS)" test "$C7_JS" = 401
+fi
+
+scenario "The live check looks something up with the owner's sign-in"
+# The lookup itself is checked in the live session (--live), above; here, how it is set up and
+# what it makes of a machine that is not signed in.
 live_cmd=$(grep -E '^ +--allowedTools "Agent,Skill,' "$KIT/test-kit.sh")
 check "the live session is handed Context7's tools by name, as a swarm worker is" grep -qF ',mcp__context7__*,' <<< "$live_cmd"
-check "it asks for a lookup only where the machine reaches the service" grep -qE '^  if curl -sS -m 10 -o /dev/null https://context7\.com ' "$KIT/test-kit.sh"
-check "and says so when it is skipped, and why" grep -qE '^ +C7_SKIP="this machine cannot reach context7\.com ' "$KIT/test-kit.sh"
-check "the script's head says what the live check shows" grep -qE '^#  .*that one can look a library up with Context7' "$KIT/test-kit.sh"
+streamed() { printf '%s\n' '{"type":"system","subtype":"hook_started"}' '{"type":"system","subtype":"init","mcp_servers":[{"name":"playwright","status":"connected"},{"name":"context7","status":"'"$1"'"}]}' '{"type":"result","subtype":"success"}'; }
+for state in connected needs-auth failed pending; do
+  check "it reads from the session itself that the server is $state" test "$(c7_status <(streamed $state))" = $state
+done
+check "not signed in: it says so" grep -qF 'this machine is not signed in to Context7' <<< "$(c7_skipped needs-auth)"
+check "and how to sign in" grep -qF 'type /mcp, choose context7, then "Authenticate"; without a browser, open it once, leave it, and run here: claude mcp login context7' <<< "$(c7_skipped needs-auth)"
+check "not reached: it says that instead" grep -qF "did not get through to Context7's server (it says: failed)" <<< "$(c7_skipped failed)"
+check "the script's head says what the live check shows" grep -qE '^#  .*that one can look a library up with Context7 \(on a machine that is signed in to it\)' "$KIT/test-kit.sh"
+
+scenario "The upgrade check compares the rule and the skill"
+U=$KIT/.claude/skills/claude-code-upgrade-check
+check "the skill has it compared with what Context7's setup writes now" says "$U/SKILL.md" 'Run `.claude/skills/claude-code-upgrade-check/context7-setup.sh` instead'
+check "there is no version left to compare" says "$U/SKILL.md" 'there is no version left to compare'
+check "it reports, and changes nothing" says "$U/SKILL.md" 'Report those lines and change nothing here.'
+# A stand-in for npx that writes what is in $TMP/setup/writes, as Context7's setup would, and
+# notes the home it was given.
+mkdir -p "$TMP/setup/bin" "$TMP/setup/writes/$(dirname $C7_RULE)" "$TMP/setup/writes/$(dirname $C7_SKILL)"
+cat > "$TMP/setup/bin/npx" <<STANDIN
+#!/usr/bin/env bash
+echo "\$HOME|\$PWD|\$(env | grep -c KIT_TEST_KEY)|\$*" > "$TMP/setup/called"
+[ ! -e "$TMP/setup/down" ] || { echo "npm error network"; exit 1; }
+cp -r "$TMP/setup/writes/." .
+STANDIN
+chmod +x "$TMP/setup/bin/npx"
+cp "$KIT/template/common/$C7_RULE" "$TMP/setup/writes/$C7_RULE"; cp "$KIT/template/common/$C7_SKILL" "$TMP/setup/writes/$C7_SKILL"
+jq -n --arg u "$C7_URL" '{mcpServers: {context7: {type: "http", url: $u}}}' > "$TMP/setup/writes/.mcp.json"
+compare() { out=$(KIT_TEST_KEY=1 PATH="$TMP/setup/bin:$PATH" "$U/context7-setup.sh" 2>&1); rc=$?; }
+given=$(cd "$KIT" && find template .claude .mcp.json -type f -exec sha256sum {} + | sort)
+compare
+check "the same words: it says so ($rc: $out)" test $rc -eq 0 -a "$out" = "Context7: the rule, the skill and the server's address are what its setup writes now."
+IFS='|' read -r c7home c7dir c7key c7args < "$TMP/setup/called"
+check "it runs Context7's setup, for a project ($c7args)" grep -qE '^--yes ctx7@latest setup --claude --mcp --oauth .*--project$' <<< "$c7args"
+check "in a scratch folder, gone afterwards" test -n "$c7dir" -a "$c7dir" != "$PWD" -a ! -e "$c7dir"
+check "with a scratch home, and nothing of this shell's variables" test -n "$c7home" -a "$c7home" != "$HOME" -a "$c7key" = 0
+echo "A new word." >> "$TMP/setup/writes/$C7_RULE"; sed -i 's#/mcp/oauth#/mcp/v2#' "$TMP/setup/writes/.mcp.json"
+rm "$TMP/setup/writes/$C7_SKILL"; echo hook > "$TMP/setup/writes/.claude/new-hook.sh"
+compare
+check "a changed rule, in a line ($rc)" grep -qxF "$C7_RULE: Context7's setup writes other words now (1 lines differ)." <<< "$out"
+check "a skill it no longer writes" grep -qxF "$C7_SKILL: Context7's setup no longer writes it." <<< "$out"
+check "another address" grep -qxF '.mcp.json: Context7'"'"'s setup writes {"type":"http","url":"https://mcp.context7.com/mcp/v2"} now.' <<< "$out"
+check "a file it did not write before" grep -qxF ".claude/new-hook.sh: Context7's setup writes this too now." <<< "$out"
+check "a line for each, and no more" test $rc -eq 1 -a "$(wc -l <<< "$out")" -eq 4
+touch "$TMP/setup/down"; compare
+check "a setup that cannot run is no difference ($rc: $out)" test $rc -eq 2 -a "$out" = "Context7's setup could not be run, so nothing was compared: npm error network "
+check "none of it changed the kit" test "$given" = "$(cd "$KIT" && find template .claude .mcp.json -type f -exec sha256sum {} + | sort)"
+
+scenario "Work on the kit itself can look things up too"
+check "the same server" test "$(jq -cS '.mcpServers.context7' "$KIT/.mcp.json")" = "$(jq -cS '.mcpServers.context7' "$CJ/.mcp.json")"
+check "the same rule" cmp "$KIT/$C7_RULE" "$CJ/$C7_RULE"
+check "the same skill" cmp "$KIT/$C7_SKILL" "$CJ/$C7_SKILL"
+check "its settings enable the server, and allow its tools and nothing else" jq -e '.enabledMcpjsonServers == ["context7"] and .permissions == {allow: ["mcp__context7__*"]}' "$KIT/.claude/settings.json"
+check "the kit's CLAUDE.md says what holds there" says "$KIT/CLAUDE.md" 'this folder has Context7'"'"'s server, rule and skill too (`.mcp.json`, `.claude/`), the same as a new project'"'"'s'
+check "a new type's steps name the sign-in and the server" says "$KIT/.claude/skills/add-project-type/SKILL.md" "Context7's own server, at the address the other types name"
+for f in "$KIT/README.md" "$KIT/docs/design.md"; do
+  n=$(basename "$f")
+  check "$n: which projects use it, the kit's own folder too" says "$f" "The kit's own folder has the same server, rule and skill"
+  check "$n: how to sign in" grep -qE '`/mcp`' <<< "$(flat "$f")"
+  check "$n: and without a browser" says "$f" '`claude mcp login context7`'
+  check "$n: what a session does without a sign-in" says "$f" 'in one line that Context7 needs'
+done
+check "the README names whose the rule and the skill are" says "$KIT/README.md" "under the MIT licence"
+check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'mcp.context7.com/mcp/oauth'
 
 # ---------- The designer's browser, for both types (tests/stories/designer-browser.feature) ----------
 # On the two fresh projects of the Context7 section above, look-js and look-java.
