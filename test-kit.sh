@@ -17,6 +17,7 @@
 #                             where a subagent's worktree starts, what the hooks are sent,
 #                             that an agent can load one of Docker's skills (on a machine with them),
 #                             that one can look a library up with Context7 (on a machine that is signed in to it),
+#                             that Claude Code warns a run in a folder nobody has trusted,
 #                             and that a request is met with the story-first-request skill
 #   ./test-kit.sh --live-planner  also have the real planner plan an approved story in a scratch
 #                             js project: one real Claude Code session, in which Haiku starts
@@ -558,7 +559,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback|posted-paths|limit-hint|opus-5-6|context7|designer-browser)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback|posted-paths|limit-hint|opus-5-6|context7|designer-browser|untrusted-folders)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -1300,7 +1301,8 @@ EOF
   C7_STEP='   and then call the tool mcp__context7__resolve-library-id with the libraryName jsdom and the query: how to make a page from a string of HTML, and say in one line whether it answered, was refused or is not among your tools'
   echo "live: one real Claude Code session on Haiku (a minute or two)..."
   # The scratch folder was never trusted, so the project's own allow rules don't apply to a
-  # headless run: the few commands the two subagents need are allowed here instead.
+  # headless run (Claude Code says so, as checked below): the few commands the two subagents
+  # need are named here instead.
   (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP$C7_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim. If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says, and say which model it ran on.' \
     --model haiku --max-turns 14 --output-format stream-json --verbose \
     --allowedTools "Agent,Skill,mcp__context7__*,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/stream.jsonl" 2> "$L/err.txt")
@@ -1359,6 +1361,14 @@ EOF
   else
     echo "skip: live: $(c7_skipped "$C7"). The rest of the live check is as before."
   fi
+
+  scenario "The live check shows its runs were in an untrusted folder"
+  # tests/stories/untrusted-folders.feature: nobody accepted Claude Code's trust dialog in the
+  # scratch project, so it ignored the project's allow list and said so on its error output;
+  # the commands named on the call ran all the same.
+  live "Claude Code warned the first session that its scratch project isn't trusted" grep -qF 'this workspace has not been trusted' "$L/err.txt"
+  live "and the tools that session named still ran: the claim and git log" bash -c '[ -n "$1" ] && [ -n "$2" ]' _ \
+    "$(sent '.e == "PostToolUse" and (.cmd // "" | test("own-task.sh"))')" "$(sent '.e == "PostToolUse" and (.cmd // "" | test("^git log"))')"
   echo "live: the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null)."
   # tests/stories/model-fallback.feature: a subagent that a usage limit stopped was started
   # again one model down, so the models that ran say whether that happened.
@@ -3834,6 +3844,114 @@ for f in "$KIT/README.md" "$KIT/docs/design.md"; do
   check "$n: how a js project's page is served" says "$f" '`node tests/serve.js` serves the page of the checkout it is in'
 done
 check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'browser_run_code_unsafe'
+
+# ---------- A headless run in a folder nobody has trusted (tests/stories/untrusted-folders.feature) ----------
+# scripts <folder>: its shell scripts, known by their name (.sh) or by their first line (#! and
+# a shell), leaving out what git, npm and Gradle keep for themselves
+scripts() {
+  local skip=( \( -name .git -o -name node_modules -o -name .gradle -o -name build \) -prune -o -type f )
+  find "$1" "${skip[@]}" -name '*.sh' -print
+  find "$1" "${skip[@]}" ! -name '*.sh' -exec awk 'FNR == 1 && /^#!.*[\/ ](ba|da|k|z)?sh([ \t]|$)/ { print FILENAME } { nextfile }' {} +
+}
+# headless <folder>: each call of Claude Code's headless mode (-p or --print) in its scripts, as
+# "<script>:<line>: <call>", a call that goes on over lines ending in \ joined into one. Claude
+# Code may be named by a variable ("$CLAUDE"); a line of comment is no call.
+headless() {
+  local files; mapfile -t files < <(scripts "$1"); [ ${#files[@]} -gt 0 ] || return 0
+  awk -v root="$1/" '
+    FNR == 1 { held = "" }
+    { line = $0; if (held == "") start = FNR }
+    sub(/\\$/, "", line) { held = held line " "; next }
+    { whole = held line; held = "" }
+    whole ~ /^[ \t]*#/ { next }
+    whole ~ /(^|[ \t;&|(`])"?[$]?[{]?[A-Za-z_]*(claude|CLAUDE)(:?-[^}]*)?[}]?"?[ \t]+([^;&|]*[ \t])?(-p|--print)([ \t]|$)/ {
+      f = FILENAME; if (index(f, root) == 1) f = substr(f, length(root) + 1)
+      print f ":" start ": " whole
+    }' "${files[@]}"
+}
+# offends <folder>: the calls that leave their tools unnamed or pass a settings file, as
+# "unnamed: <script>:<line>" and "settings: <script>:<line>". A project's scripts run in its
+# working folders, never in a scratch project made a moment before, so no settings file at all.
+offends() {
+  local call
+  while IFS= read -r call; do
+    grep -qE -- '--allowed(Tools|-tools)([ =]|$)' <<< "$call" || echo "unnamed: ${call%%: *}"
+    if grep -qE -- '--settings([ =]|$)' <<< "$call"; then echo "settings: ${call%%: *}"; fi
+  done < <(headless "$1")
+}
+
+for t in js java; do
+  D=$TMP/look-$t O=$TMP/look-$t/.claude/orchestra.md
+  [ -d "$D" ] || init --type "$t" "$D" "Look" >/dev/null 2>&1
+
+  scenario "Every headless run a project's scripts start names its tools ($t)"
+  calls=$(headless "$D") o=$(offends "$D")
+  check "its calls are found: a swarm worker's and the reviewer's ($(grep -c . <<< "$calls"))" bash -c 'grep -q "^\.claude/swarm-lib\.sh:" <<< "$1" && grep -q "^review-swarm\.sh:" <<< "$1"' _ "$calls"
+  check "every call of claude -p in its scripts names its tools with --allowedTools ($(grep '^unnamed' <<< "$o" | tr '\n' ' '))" test -z "$(grep '^unnamed' <<< "$o")"
+  check "none passes the project's settings with --settings ($(grep '^settings' <<< "$o" | tr '\n' ' '))" test -z "$(grep '^settings' <<< "$o")"
+
+  scenario "A session that starts a headless run names the tools it needs ($t)"
+  check "the orchestra's rules tell a session that starts claude -p itself, for a trial or a check, to name the tools the run needs" says "$O" 'When you start `claude -p` yourself, for a trial or a check, name the tools the run needs with `--allowedTools`'
+  check "to pass a settings file only for a scratch project made from the kit a moment before, so that its hooks hold" says "$O" 'Pass a settings file with `--settings` only for a scratch project you made from the kit a moment before, so that its hooks hold;'
+  check "and never a working project's own, which would go round the trust guard" says "$O" "never a working project's own, which would apply whatever that file holds round Claude Code's trust guard."
+  check "they say what the warning means: the allow list was ignored, even inside a trusted folder" says "$O" "\"this workspace has not been trusted\": the project's allow list was ignored, even inside a trusted folder,"
+  check "so a refused tool is one the run didn't name" says "$O" "so a tool refused then is one the run didn't name."
+done
+
+scenario "Every headless run a project's scripts start names its tools"
+# hslip <what> <what offends should say> <script's name> <its text, for printf %b>: offends on a
+# folder that holds that one script
+hslip() {
+  rm -rf "${TMP:?}/hslip"; mkdir "$TMP/hslip"; printf '%b' "$4" > "$TMP/hslip/$3"
+  check "$1" test "$(offends "$TMP/hslip")" = "$2"
+}
+hslip "the kit's tests fail on a call that leaves its tools unnamed" "unnamed: trial.sh:2" trial.sh '#!/usr/bin/env bash\n"$CLAUDE" -p "Fix it" --model haiku --max-turns 3\n'
+hslip "or passes the settings" "settings: trial.sh:2" trial.sh '#!/usr/bin/env bash\n"$CLAUDE" -p "Fix it" --settings .claude/settings.json --allowedTools "Read"\n'
+hslip "or both, in a script known by its first line alone" $'unnamed: trial:3\nsettings: trial:3' trial '#!/bin/sh\nset -eu\nclaude --model haiku -p "Fix it" --settings=.claude/settings.json\n'
+hslip "tools named on a line further down count" "" trial.sh 'cd x && "${CLAUDE:-claude}" -p "Fix it" \\\n  --model haiku \\\n  --allowed-tools "Read,Grep"\n'
+hslip "a call wrapped so is still found when they are missing" "unnamed: trial.sh:1" trial.sh 'cd x && "${CLAUDE:-claude}" -p "Fix it" \\\n  --model haiku \\\n  --max-turns 3\n'
+hslip "a comment is no call, and mkdir -p no Claude Code" "" trial.sh '# claude -p "Fix it" starts one\nmkdir -p "$HOME/.claude/x"\n'
+
+scenario "Trusting a folder stays the owner's decision"
+# The file and its entry, put together here so that this script names neither itself
+cj=".claude"'.json' ht="hasTrust"'DialogAccepted'
+# trust_named <file>...: the lines that name the file or the entry outside a comment, as
+# "<file>:<line>: <text>". A script has no reason to name either, so naming one counts here as
+# writing it, which covers too what no pattern could list (jq into a new file and mv, sed -i...).
+trust_named() { awk -v a="$cj" -v b="$ht" '!/^[ \t]*#/ && (index($0, a) || index($0, b)) { print FILENAME ":" FNR ": " $0 }' "$@"; }
+mapfile -t kit_scripts < <(scripts "$KIT"; ls "$KIT"/.github/workflows/*.yml)
+mapfile -t project_scripts < <(scripts "$TMP/look-js"; scripts "$TMP/look-java")
+check "no script of the kit writes to ~/${cj}, where Claude Code keeps which folders are trusted (${#kit_scripts[@]} read: $(trust_named "${kit_scripts[@]}" | head -c 300))" test -z "$(trust_named "${kit_scripts[@]}")"
+check "nor one of a project of either type (${#project_scripts[@]} read: $(trust_named "${project_scripts[@]}" | head -c 300))" test -z "$(trust_named "${project_scripts[@]}")"
+check "the kit's own scripts are among those read" bash -c 'printf "%s\n" "${@:2}" | grep -qx "$1/init.sh" && printf "%s\n" "${@:2}" | grep -qx "$1/test-kit.sh"' _ "$KIT" "${kit_scripts[@]}"
+rm -rf "${TMP:?}/tslip"; mkdir "$TMP/tslip"
+printf '#!/usr/bin/env bash\njq --arg d "$PWD" %s "$HOME/%s" > "$HOME/new" && mv "$HOME/new" "$HOME/%s"\n' "'.projects[\$d].$ht = true'" "$cj" "$cj" > "$TMP/tslip/trust.sh"
+printf '#!/usr/bin/env bash\n# says nothing here\ncp saved.json ~/%s\n' "$cj" > "$TMP/tslip/restore.sh"
+printf '#!/usr/bin/env bash\nclaude config set %s true\n' "$ht" > "$TMP/tslip/config.sh"
+for s in trust restore config; do
+  check "a script that would write it is found: $s.sh" test -n "$(trust_named "$TMP/tslip/$s.sh")"
+done
+check "a comment that names it is not" test -z "$(printf '# the owner sets %s in ~/%s\n' "$ht" "$cj" > "$TMP/tslip/note.sh"; trust_named "$TMP/tslip/note.sh")"
+for t in js java; do
+  O=$TMP/look-$t/.claude/orchestra.md
+  check "the orchestra's rules say how the owner trusts a folder ($t)" says "$O" "they accept the dialog in an interactive session there or, on a machine without one, set that folder's \`$ht\` in \`~/$cj\`."
+  check "and that only the owner decides it ($t)" says "$O" "Trusting a folder is the owner's decision alone:"
+  check "and that no agent or script writes that file ($t)" says "$O" "No agent or script writes that file."
+done
+
+scenario "The live check shows its runs were in an untrusted folder"
+# The warning itself is checked in the live session (--live), above; here, what it costs.
+live_block=$(awk '/^scenario "The live check is run only on request"/, /^  scenario "The kit records the Claude Code version/' "$KIT/test-kit.sh")
+check "this costs nothing more: the live check still starts two sessions" test "$(grep -cF '"$REAL_CLAUDE" -p' <<< "$live_block")" = 2
+check "and reads the warning from what the first one already wrote" grep -qF "'this workspace has not been trusted' \"\$L/err.txt\"" <<< "$live_block"
+for f in "$KIT/README.md" "$KIT/docs/design.md"; do
+  n=$(basename "$f")
+  check "$n: its own section" grep -qx '## A headless run in a folder nobody has trusted' "$f"
+  check "$n: what an untrusted folder does to a headless run" says "$f" 'a headless run ignores the allow list and prints "this workspace has not been trusted"'
+  check "$n: what the kit does about it" says "$f" "Every headless run a project's scripts start names its tools with \`--allowedTools\`"
+  check "$n: and what it never does" says "$f" "no script of the kit or of a project writes"
+done
+check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'this workspace has not been trusted'
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
