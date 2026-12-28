@@ -3396,7 +3396,7 @@ D=$(PTYPE=js newproj lhrace <<< "$plan_fb"); ghreset
 echo limit-after-commit-claude-sonnet-5-5 > "$FAKE/work-board"; limit haiku
 out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json board 2>&1)
 check "one racer committed and was stopped on every model on the way down ($out)" bash -c "test \"\$(git -C '$D' rev-list --count feature..swarm/board-claude-sonnet-5-5)\" -eq 1 && grep -qE '^limited +board-claude-sonnet-5-5 ' <<< \"\$1\"" _ "$out"
-check "the other finished" grep -qE '^done +board-claude-opus-5-5 ' <<< "$out"
+check "the other finished" grep -qE '^done +board-claude-opus-5-6 ' <<< "$out"
 check "it says that racer is reviewed with the others" grep -qxF "         This racer had committed before the limit stopped it, so its work may be unfinished: review-swarm.sh reviews it with the others." <<< "$out"
 check "not that it never ran" bash -c "! grep -qF 'never ran' <<< \"\$1\"" _ "$out"
 unlimit; rm -f "$FAKE/work-board"
