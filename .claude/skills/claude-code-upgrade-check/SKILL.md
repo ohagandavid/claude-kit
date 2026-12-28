@@ -30,8 +30,9 @@ version `./test-kit.sh --live` last passed on, and the date.
    server but the one that runs any code on the machine: `--full` fails when a version calls
    that tool something else, or has another like it.
 5. **Context7's rule and skill.** Context7 runs its server itself, so there is no version left
-   to compare. Run `.claude/skills/claude-code-upgrade-check/context7-setup.sh` instead: it has
-   Context7's setup write its rule, its skill and its server's address into a scratch folder,
-   compares them with the kit's, and prints a line for each that differs. Report those lines
-   and change nothing here. Taking new words over is a story of its own: both files go in
-   `template/common/` and in the kit's own `.claude/` at once, word for word.
+   to compare. Run `.claude/skills/claude-code-upgrade-check/context7-setup.sh` instead: it
+   fetches both from Context7's repo on GitHub, where Context7's setup takes them from, compares
+   them with the kit's, and prints a line for each that differs or could not be fetched. It
+   runs nothing of Context7's. Report those lines and change nothing here. Taking new words
+   over is a story of its own: both files go in `template/common/` and in the kit's own
+   `.claude/` at once, word for word.

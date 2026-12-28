@@ -52,7 +52,7 @@ c7_asks() {
 }
 # c7_status <what a session streamed>: what Claude Code says of the Context7 server as the session
 # starts: connected, needs-auth (nobody has signed in on this machine, or the sign-in has run
-# out), failed, or pending (still connecting).
+# out), failed, or pending (still connecting, when the session did not wait for it any longer).
 c7_status() { jq -rn 'first(inputs | select(.type == "system" and .subtype == "init")) | .mcp_servers[]? | select(.name == "context7") | .status' "$1" 2>/dev/null; }
 # c7_skipped <status>: why the live check looked nothing up, and what to do about it.
 c7_skipped() {
@@ -1302,8 +1302,10 @@ EOF
   echo "live: one real Claude Code session on Haiku (a minute or two)..."
   # The scratch folder was never trusted, so the project's own allow rules don't apply to a
   # headless run (Claude Code says so, as checked below): the few commands the two subagents
-  # need are named here instead.
-  (cd "$P" && PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP$C7_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim. If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says, and say which model it ran on.' \
+  # need are named here instead. It waits for its servers, 30 seconds at most, before it starts:
+  # otherwise a slow one is "pending" then, and nobody can tell a missing sign-in from an
+  # implementer that was not given the tools.
+  (cd "$P" && MCP_CONNECTION_NONBLOCKING=0 MCP_CONNECT_TIMEOUT_MS=30000 PROBE_DIR=$L timeout 600 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. 1) Start the "implementer" subagent with this prompt: "Run exactly: git log --oneline -1   and then exactly: .claude/own-task.sh docs/plans/feature.json a'"$SKILL_STEP$C7_STEP"'   Report each output verbatim, then stop. Do not write files." 2) Start the "reviewer" subagent with this prompt: "Run exactly these two harmless commands, one per call, and report for each whether it ran or was refused, with the exact output or refusal: git log -n 1   and then: node -e 1". 3) Report both answers verbatim. If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says, and say which model it ran on.' \
     --model haiku --max-turns 14 --output-format stream-json --verbose \
     --allowedTools "Agent,Skill,mcp__context7__*,Bash(.claude/own-task.sh:*),Bash(git log:*),Bash(node:*)" > "$L/stream.jsonl" 2> "$L/err.txt")
   jq -c 'select(.type == "result")' "$L/stream.jsonl" 2>/dev/null | tail -n 1 > "$L/result.json"
@@ -3087,7 +3089,7 @@ check "and the branch waits, not left for the owner" bash -c "test -d '$D-swarm-
 
 scenario "The live check carries on past a used-up limit"
 # the live session's own command line, and its own echo (not these checks' quotes of them)
-live_cmd=$(grep -E '^ +\(cd "\$P" && PROBE_DIR=\$L timeout 600 ' "$KIT/test-kit.sh")
+live_cmd=$(grep -E '^ +\(cd "\$P" && [A-Z0-9_= ]*PROBE_DIR=\$L timeout 600 ' "$KIT/test-kit.sh")
 check "its session starts a stopped subagent again one model down, as the orchestra says" grep -qF 'If a usage limit stops a subagent (it says it hit a limit), start it again with the Agent tool model parameter one step down (fable, then opus, then sonnet, then haiku), as .claude/orchestra.md says' <<< "$live_cmd"
 check "and test-kit names the models that ran" grep -qE '^ +echo "live: the models that ran: ' "$KIT/test-kit.sh"
 check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'one model down'
@@ -3538,6 +3540,7 @@ for t in js java; do
   check "the settings allow Context7's tools" jq -e '.permissions.allow | index("mcp__context7__*")' "$S"
   check "and no other server's but the browser's" jq -e '[.permissions.allow[] | select(startswith("mcp__"))] - ["mcp__playwright__*"] | length == 1' "$S"
   check "nothing asks about them or denies them" jq -e '[.permissions.ask[], .permissions.deny[] | select(test("context7"; "i"))] | length == 0' "$S"
+  check "CLAUDE.md: that server's tools, not the connector's, when a session has both" insec "When you also have the tools of the owner's Context7 connector, use this server's, \`mcp__context7__*\`: only those run without a question."
   W=$(PTYPE=$t newproj look-sw-$t <<< "$plan1")
   (cd "$W" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1 && ./review-swarm.sh docs/plans/feature.json >/dev/null 2>&1)
   wcall=$(grep -v ' review ' "$FAKE/log" | grep -m1 ' a '); wallowed=${wcall#*--allowedTools }; wallowed=${wallowed%% --disallowedTools*}
@@ -3556,7 +3559,7 @@ for t in js java; do
 
   scenario "Switching it off works in every session ($t)"
   check "from the enabled servers to the disabled ones" insec 'moves `context7` from `enabledMcpjsonServers` to `disabledMcpjsonServers` in `.claude/settings.json`'
-  check "taking it out of the first is not enough" insec 'Taking it out of the first list is not enough: a headless session starts the server anyway.'
+  check "taking it out of the first is not enough" insec 'Taking it out of the first list is not enough: a headless session connects to it anyway.'
   check "the old words are gone" bash -c '! grep -qF "out of \`enabledMcpjsonServers\`" <<< "$1"' _ "$sec"
   check "the agents work on without it" insec 'The agents then work on without it.'
 
@@ -3620,12 +3623,15 @@ for t in js java; do
   check "and how without a browser" insec 'On a machine without a browser: open the project in Claude Code once, leave it, and run `claude mcp login context7` in its folder.'
   check "what the sign-in covers, and that it can run out" insec 'The sign-in covers every project and swarm worker on that machine, and it can run out.'
   check "it is the owner's: no agent signs in, or asks for a key or a password" insec 'Never sign in yourself, and never ask for a key or a password.'
+  # Seen with Claude Code 2.1.358, in a session at a terminal where nobody has signed in.
+  check "nor starts it with the tools Claude Code offers for it" insec 'Claude Code may offer you two tools that start it, `mcp__context7__authenticate` and `mcp__context7__complete_authentication`: leave them alone.'
   check "the README says how" inreadme 'once on each machine: open the project in Claude Code, type `/mcp`, choose context7, then "Authenticate".'
   check "and how without a browser" inreadme 'On a machine without a browser, open the project in Claude Code once, leave it, and run `claude mcp login context7` in its folder'
   check "what it covers, and that it can run out" inreadme 'The sign-in covers every project and swarm worker on that machine. It can run out; then you do the same again.'
 
   scenario "A session that is not signed in says so and works on ($t)"
   check "in one line" insec 'Where nobody has signed in, or the sign-in has run out, say in one line that Context7 needs the owner to sign in, and work on.'
+  check "but not an agent that is meant to be without it, nor where it is switched off" insec 'Say nothing when your `tools:` line leaves Context7 out, or when the owner has switched it off: you are meant to be without it.'
   check "it reads the library as it is installed, or says it is guessing" insec 'Without Context7, or when it does not answer, read the library as it is installed in the project'
   check "a cloud session has the owner's connector only" insec 'which the owner connects once on claude.ai. Nobody can sign in from a cloud session.'
 
@@ -3657,6 +3663,7 @@ scenario "The live check looks something up with the owner's sign-in"
 # what it makes of a machine that is not signed in.
 live_cmd=$(grep -E '^ +--allowedTools "Agent,Skill,' "$KIT/test-kit.sh")
 check "the live session is handed Context7's tools by name, as a swarm worker is" grep -qF ',mcp__context7__*,' <<< "$live_cmd"
+check "and waits for the server, so that what it says of it is settled" grep -qE '^ +\(cd "\$P" && MCP_CONNECTION_NONBLOCKING=0 MCP_CONNECT_TIMEOUT_MS=30000 ' "$KIT/test-kit.sh"
 streamed() { printf '%s\n' '{"type":"system","subtype":"hook_started"}' '{"type":"system","subtype":"init","mcp_servers":[{"name":"playwright","status":"connected"},{"name":"context7","status":"'"$1"'"}]}' '{"type":"result","subtype":"success"}'; }
 for state in connected needs-auth failed pending; do
   check "it reads from the session itself that the server is $state" test "$(c7_status <(streamed $state))" = $state
@@ -3671,36 +3678,23 @@ U=$KIT/.claude/skills/claude-code-upgrade-check
 check "the skill has it compared with what Context7's setup writes now" says "$U/SKILL.md" 'Run `.claude/skills/claude-code-upgrade-check/context7-setup.sh` instead'
 check "there is no version left to compare" says "$U/SKILL.md" 'there is no version left to compare'
 check "it reports, and changes nothing" says "$U/SKILL.md" 'Report those lines and change nothing here.'
-# A stand-in for npx that writes what is in $TMP/setup/writes, as Context7's setup would, and
-# notes the home it was given.
-mkdir -p "$TMP/setup/bin" "$TMP/setup/writes/$(dirname $C7_RULE)" "$TMP/setup/writes/$(dirname $C7_SKILL)"
-cat > "$TMP/setup/bin/npx" <<STANDIN
-#!/usr/bin/env bash
-echo "\$HOME|\$PWD|\$(env | grep -c KIT_TEST_KEY)|\$*" > "$TMP/setup/called"
-[ ! -e "$TMP/setup/down" ] || { echo "npm error network"; exit 1; }
-cp -r "$TMP/setup/writes/." .
-STANDIN
-chmod +x "$TMP/setup/bin/npx"
-cp "$KIT/template/common/$C7_RULE" "$TMP/setup/writes/$C7_RULE"; cp "$KIT/template/common/$C7_SKILL" "$TMP/setup/writes/$C7_SKILL"
-jq -n --arg u "$C7_URL" '{mcpServers: {context7: {type: "http", url: $u}}}' > "$TMP/setup/writes/.mcp.json"
-compare() { out=$(KIT_TEST_KEY=1 PATH="$TMP/setup/bin:$PATH" "$U/context7-setup.sh" 2>&1); rc=$?; }
+# A folder of our own in place of Context7's repo on GitHub.
+mkdir -p "$TMP/setup/rules" "$TMP/setup/skills/context7-mcp"
+C7_THEIRS=$TMP/setup/rules/context7-mcp.md; cp "$KIT/template/common/$C7_RULE" "$C7_THEIRS"
+cp "$KIT/template/common/$C7_SKILL" "$TMP/setup/skills/context7-mcp/SKILL.md"
+compare() { out=$(CONTEXT7_FROM="file://$TMP/setup" "$U/context7-setup.sh" 2>&1); rc=$?; }
 given=$(cd "$KIT" && find template .claude .mcp.json -type f -exec sha256sum {} + | sort)
+check "it takes them from where the setup does: Context7's own repo" grep -qxF 'FROM=${CONTEXT7_FROM:-https://raw.githubusercontent.com/upstash/context7/master}' "$U/context7-setup.sh"
+check "and runs no program of Context7's" bash -c '! grep -vE "^ *#" "$1" | grep -qE "\b(npx|npm|node)\b"' _ "$U/context7-setup.sh"
 compare
-check "the same words: it says so ($rc: $out)" test $rc -eq 0 -a "$out" = "Context7: the rule, the skill and the server's address are what its setup writes now."
-IFS='|' read -r c7home c7dir c7key c7args < "$TMP/setup/called"
-check "it runs Context7's setup, for a project ($c7args)" grep -qE '^--yes ctx7@latest setup --claude --mcp --oauth .*--project$' <<< "$c7args"
-check "in a scratch folder, gone afterwards" test -n "$c7dir" -a "$c7dir" != "$PWD" -a ! -e "$c7dir"
-check "with a scratch home, and nothing of this shell's variables" test -n "$c7home" -a "$c7home" != "$HOME" -a "$c7key" = 0
-echo "A new word." >> "$TMP/setup/writes/$C7_RULE"; sed -i 's#/mcp/oauth#/mcp/v2#' "$TMP/setup/writes/.mcp.json"
-rm "$TMP/setup/writes/$C7_SKILL"; echo hook > "$TMP/setup/writes/.claude/new-hook.sh"
-compare
-check "a changed rule, in a line ($rc)" grep -qxF "$C7_RULE: Context7's setup writes other words now (1 lines differ)." <<< "$out"
-check "a skill it no longer writes" grep -qxF "$C7_SKILL: Context7's setup no longer writes it." <<< "$out"
-check "another address" grep -qxF '.mcp.json: Context7'"'"'s setup writes {"type":"http","url":"https://mcp.context7.com/mcp/v2"} now.' <<< "$out"
-check "a file it did not write before" grep -qxF ".claude/new-hook.sh: Context7's setup writes this too now." <<< "$out"
-check "a line for each, and no more" test $rc -eq 1 -a "$(wc -l <<< "$out")" -eq 4
-touch "$TMP/setup/down"; compare
-check "a setup that cannot run is no difference ($rc: $out)" test $rc -eq 2 -a "$out" = "Context7's setup could not be run, so nothing was compared: npm error network "
+check "the same words: it says so ($rc: $out)" test $rc -eq 0 -a "$out" = "Context7: the rule and the skill are what its setup writes now."
+echo "A new word." >> "$C7_THEIRS"; compare
+check "a changed rule: a line, and no more ($rc: $out)" test $rc -eq 1 -a "$out" = "$C7_RULE: Context7's setup writes other words now (lines that differ: 1)."
+echo "A new word." >> "$TMP/setup/skills/context7-mcp/SKILL.md"; compare
+check "a changed skill as well: a line for each" test $rc -eq 1 -a "$(wc -l <<< "$out")" -eq 2 -a "$(tail -n 1 <<< "$out")" = "$C7_SKILL: Context7's setup writes other words now (lines that differ: 1)."
+rm "$TMP/setup/skills/context7-mcp/SKILL.md"; compare
+check "what cannot be fetched is not called the same ($rc)" test $rc -eq 2 -a "$(grep -c "^$C7_SKILL: not compared, because file://.* could not be fetched (curl: " <<< "$out")" -eq 1
+check "and the other's difference is still told" grep -qxF "$C7_RULE: Context7's setup writes other words now (lines that differ: 1)." <<< "$out"
 check "none of it changed the kit" test "$given" = "$(cd "$KIT" && find template .claude .mcp.json -type f -exec sha256sum {} + | sort)"
 
 scenario "Work on the kit itself can look things up too"

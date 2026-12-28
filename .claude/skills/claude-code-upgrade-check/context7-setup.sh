@@ -1,41 +1,30 @@
 #!/usr/bin/env bash
-# Compares what the kit gives a new project for Context7 (the rule, the skill and the server's
-# entry in .mcp.json) with what Context7's own setup writes for a project now. Prints a line for
-# each thing that differs, or one line that says nothing does. It changes nothing of the kit's.
-# Exit code: 0 = the same, 1 = something differs, 2 = the setup could not be run.
+# Compares the Context7 rule and skill the kit gives a new project with what Context7's setup
+# for Claude Code writes now. Prints a line for each that differs or could not be fetched, or
+# one line that says both are the same. It changes nothing.
+# Exit code: 0 = the same, 1 = one differs, 2 = one could not be fetched.
 #
-# The setup is a program from npm (npx ctx7@latest), run in a scratch folder. It gets a scratch
-# home, and none of this shell's variables but what the network needs, so it neither finds nor
-# changes the owner's own settings, and no key in the environment reaches it.
+# The setup (npx ctx7 setup, read at version 0.13.9) fetches both from Context7's own repo on
+# GitHub and writes them as they are, so they are fetched from there. The setup itself is not
+# run: it is a program that comes from npm at whatever version is newest, and this check also
+# runs with nobody watching.
 set -u
 KIT=$(cd "$(dirname "$0")/../../.." && pwd)
-W=$(mktemp -d "${TMPDIR:-/tmp}/context7-setup.XXXXXX"); trap 'rm -rf "$W"' EXIT
-mkdir "$W/home" "$W/project"
-net=()
-for v in HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy NODE_EXTRA_CA_CERTS SSL_CERT_FILE; do
-  if [ -n "${!v:-}" ]; then net+=("$v=${!v}"); fi
-done
-if ! (cd "$W/project" && env -i HOME="$W/home" PATH="$PATH" ${net[@]+"${net[@]}"} \
-      timeout 120 npx --yes ctx7@latest setup --claude --mcp --oauth --yes --project) > "$W/log" 2>&1 </dev/null \
-   || [ ! -s "$W/project/.mcp.json" ]; then
-  echo "Context7's setup could not be run, so nothing was compared: $(tail -n 3 "$W/log" | tr '\n' ' ' | head -c 300)"
-  exit 2
-fi
-changed=0
-differs() { echo "$1"; changed=1; }
-RULE=.claude/rules/context7.md SKILL=.claude/skills/context7-mcp/SKILL.md
-for f in "$RULE" "$SKILL"; do
-  if [ ! -f "$W/project/$f" ]; then differs "$f: Context7's setup no longer writes it."
-  elif ! cmp -s "$W/project/$f" "$KIT/template/common/$f"; then
-    differs "$f: Context7's setup writes other words now ($(diff "$KIT/template/common/$f" "$W/project/$f" | grep -c '^[<>]') lines differ)."
+# The kit's tests put a folder of their own here.
+FROM=${CONTEXT7_FROM:-https://raw.githubusercontent.com/upstash/context7/master}
+now=$(mktemp "${TMPDIR:-/tmp}/context7-setup.XXXXXX"); trap 'rm -f "$now"' EXIT
+changed=0 missing=0
+# compare <its path in Context7's repo> <where the setup writes it in a project>
+compare() {
+  local said
+  if ! said=$(curl -fsSL -m 30 -o "$now" "$FROM/$1" 2>&1); then
+    echo "$2: not compared, because $FROM/$1 could not be fetched ($said)."; missing=1
+  elif ! cmp -s "$now" "$KIT/template/common/$2"; then
+    echo "$2: Context7's setup writes other words now (lines that differ: $(diff "$KIT/template/common/$2" "$now" | grep -c '^[<>]'))."; changed=1
   fi
-done
-entry() { jq -cS '.mcpServers.context7' "$1"; }
-if [ "$(entry "$W/project/.mcp.json")" != "$(entry "$KIT/template/js/.mcp.json")" ]; then
-  differs ".mcp.json: Context7's setup writes $(entry "$W/project/.mcp.json" | head -c 300) now."
-fi
-while IFS= read -r f; do
-  case $f in .mcp.json|"$RULE"|"$SKILL") ;; *) differs "$f: Context7's setup writes this too now." ;; esac
-done < <(cd "$W/project" && find . -type f | sed 's#^\./##' | sort)
-if [ "$changed" -eq 0 ]; then echo "Context7: the rule, the skill and the server's address are what its setup writes now."; fi
+}
+compare rules/context7-mcp.md .claude/rules/context7.md
+compare skills/context7-mcp/SKILL.md .claude/skills/context7-mcp/SKILL.md
+if [ "$missing" -eq 1 ]; then exit 2; fi
+if [ "$changed" -eq 0 ]; then echo "Context7: the rule and the skill are what its setup writes now."; fi
 exit "$changed"
