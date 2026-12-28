@@ -3028,8 +3028,8 @@ D=$(PTYPE=js newproj opusrace <<< "$plan_board")
 (cd "$D" && git mv docs/plans/feature.json docs/plans/score.json && git mv docs/plans/feature.md docs/plans/score.md && git commit -qm "The approved plan") >/dev/null 2>&1
 out=$(cd "$D" && env -u BEST_OF_MODELS ./swarm.sh --best-of 2 docs/plans/score.json board 2>&1)
 check "two workers race ($out)" test "$(grep -c '^start: board-' <<< "$out")" -eq 2
-check "one on the implementer's model" grep -qx 'start: board-claude-sonnet-5-5 on claude-sonnet-5-5' <<< "$out"
-check "the other on the planner's, $OPUS" grep -qx "start: board-$OPUS on $OPUS" <<< "$out"
+check "one on the implementer's model" grep -qxF "start: board-claude-sonnet-5-5 on claude-sonnet-5-5 in $D-swarm-board-claude-sonnet-5-5" <<< "$out"
+check "the other on the planner's, $OPUS" grep -qxF "start: board-$OPUS on $OPUS in $D-swarm-board-$OPUS" <<< "$out"
 check "Claude Code was asked for claude-sonnet-5-5 in the one worktree" grep -qE "^[^ ]+ claude-sonnet-5-5  board $D-swarm-board-claude-sonnet-5-5 " "$FAKE/log"
 check "and for $OPUS in the other" grep -qE "^[^ ]+ $OPUS  board $D-swarm-board-$OPUS " "$FAKE/log"
 check "no worker was started on the older Opus" bash -c "! grep -q 'claude-opus-5-5' '$FAKE/log'"
@@ -3150,7 +3150,8 @@ planner_checks() {
     echo "  files changed: $(git -C "$P" status --porcelain --untracked-files=all | paste -sd';' -)"
     echo "  the session said: $(jq -r '.result // empty' "$L/result.json" 2>/dev/null | head -c 600)$(head -c 400 "$L/err.txt")"
   }
-  plive "the session ran" jq -e '.subtype == "success"' "$L/result.json"
+  # a session that a usage limit stops still ends as a "success", with the limit as its error
+  plive "the session ran, and no limit or error stopped it" jq -e '.subtype == "success" and .is_error != true' "$L/result.json"
   plive "the session started the planner by name" test -n "$(psent '.e == "PreToolUse" and .agent_type == null and .tool == "Agent" and .agent == "planner"')"
   plive "and the planner worked: its tools reached the hooks under its name" test -n "$(psent '.e == "PreToolUse" and .agent_type == "planner"')"
   plive "no other agent was started" test -z "$(psent '.agent_type != null and .agent_type != "planner"')"
