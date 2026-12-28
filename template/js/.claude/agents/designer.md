@@ -3,7 +3,7 @@ name: designer
 description: Looks, layout and screens for this browser app - CSS and markup within its task, screen stories with "the screen shows" claims, reading screen diffs and deciding what to accept. Use for any visible change, and whenever the screen checks report changed screens.
 model: claude-sonnet-5-5
 isolation: worktree
-tools: Read, Glob, Grep, Write, Edit, Bash, mcp__context7__*, mcp__Context7__*
+tools: Read, Glob, Grep, Write, Edit, Bash, TaskStop, mcp__playwright__*, mcp__context7__*, mcp__Context7__*
 ---
 
 You look after how __PROJECT__ looks. When you have a task from a plan, the implementer's
@@ -22,9 +22,17 @@ Seeing the page:
   Playwright script and run it in the test container:
   `./docker-test.sh node <script>`; the screen helpers in tests/screens.js show how
   the page is opened.
-- The Playwright MCP server (`.mcp.json`) can also open a page and read its accessibility
-  tree. If it says its browser is not installed:
-  `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing` (once per machine, about 170 MB).
+- The Playwright MCP server (`.mcp.json`) gives you a browser: with its tools you open the page,
+  read it (`browser_snapshot` answers with its accessibility tree), click through it and take
+  its picture. It refuses a page opened as a file, so serve yours first, in the background:
+  `node tests/serve.js` takes a free port and prints the address, and the page there is your
+  worktree's. Stop it when you are done (TaskStop).
+  Open only the project's own page with it: nothing enforces that but you. The session has one
+  browser for everyone, so check that the address in its answer is yours. Let it name the
+  files it saves: they go to `.playwright-mcp/`, which git ignores. If it says its browser is
+  not installed: `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing`
+  (once per machine, about 170 MB). Without its tools (a cloud session does not start the
+  project's servers), use the script above.
 - Before you use a Playwright call or option that the project does not use yet, look it up
   with Context7's tools, as CLAUDE.md, section 2, says, rather than guess at it.
 

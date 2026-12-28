@@ -7,8 +7,9 @@
 #   ./test-kit.sh --no-gradle the same without those Gradle runs (a few seconds)
 #   ./test-kit.sh --full      also make a project of each type and run its full Docker test run,
 #                             run two Java worktrees' Docker tests at once from an empty Gradle
-#                             cache, have each type's Playwright MCP server open a page
-#                             (fetching its browser, about 170 MB, if this machine lacks it), and
+#                             cache, have each type's Playwright MCP server open a page: for js
+#                             a js project's own page, served by its own command (fetching the
+#                             server's browser, about 170 MB, if this machine lacks it), and
 #                             start each type's Context7 server
 #   ./test-kit.sh --live      also run two real Claude Code sessions (Haiku, 40 to 50 cents) in
 #                             scratch projects, to check what only the real thing can show:
@@ -52,6 +53,19 @@ c7_tools() {
     for i in $(seq 120); do grep -q '"id":2' "$out" && break; sleep 0.5; done
   } | (cd "$TMP/c7" && timeout 70 "${cmd[@]}" 2> "$out.err") > "$out"
   jq -r 'select(.id == 2) | .result.tools[].name' "$out" 2>/dev/null | tr '\n' ' '
+}
+# serve <js project> [port]: starts the project's own server (tests/serve.js) in the background.
+# ADDR is the address it prints, SERVER its process. It ends by itself after five minutes, so
+# none is left behind when these tests are stopped half way.
+serve() {
+  local log i; log=$TMP/serve-$(basename "$1").log; : > "$log"
+  (cd "$1" && exec timeout 300 node tests/serve.js ${2:+"$2"}) > "$log" 2>&1 & SERVER=$!
+  for i in $(seq 100); do
+    ADDR=$(grep -oE 'http://127\.0\.0\.1:[0-9]+/' "$log") && return
+    kill -0 "$SERVER" 2>/dev/null || break # it has given up, and its log says why
+    sleep 0.1
+  done
+  ADDR=
 }
 # What status.sh tells the session the owner talks to (tests/stories/story-first-request.feature)
 REQUEST_LINE="Every request from the owner (feature, change or fix) runs through /story-first-request: the story and the owner's OK before any code."
@@ -538,7 +552,7 @@ check "the full run is the project's Gradle run, in the container, by default" b
 scenario "The JavaScript/HTML project is unchanged"
 # The js output must match the last merge of a feature that changed it on purpose, except for
 # the template files this branch changes (none on main).
-REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback|posted-paths|limit-hint|opus-5-6|context7)' 2>/dev/null)
+REF=$(git -C "$KIT" log --format=%H -1 -E --grep='^Merge (orchestra-js|own-files|gh-issues|session-guards|agents-in-bounds|java-fixes|code-plan|six-automations|unit-tests|lightlag-sync|plan-paths|docker-skills|session-tasks|model-fallback|posted-paths|limit-hint|opus-5-6|context7|designer-browser)' 2>/dev/null)
 mine=$(git -C "$KIT" diff --name-only "$REF"...HEAD -- template/common template/js 2>/dev/null | sed -E 's#^template/(common|js)/##' | sort -u)
 if [ -n "$REF" ]; then
   mkdir -p "$TMP/ref-kit" && git -C "$KIT" archive "$REF" | tar -x -C "$TMP/ref-kit"
@@ -1825,31 +1839,52 @@ if [ -z "$FULL" ]; then
   check "no server started without --full" test ! -e "$TMP/mcp"
 else
   mkdir -p "$TMP/mcp"
-  # mcp_page <project>: starts the server exactly as the project's .mcp.json says, speaks the
-  # MCP protocol to it on standard input, and prints its answer to "open this page".
+  # mcp_page <project> <address>: starts the server exactly as the project's .mcp.json says and
+  # speaks the MCP protocol to it on standard input: list your tools (2), open this page (3), read
+  # it (4), each once the one before is answered. Its answers go to mcp/<project>.json.
   mcp_page() {
-    local d=$1 cmd; local -a args
-    cmd=$(jq -r '.mcpServers.playwright.command' "$d/.mcp.json")
-    mapfile -t args < <(jq -r '.mcpServers.playwright.args[]' "$d/.mcp.json")
-    { printf '%s\n' \
-        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"kit-test","version":"0"}}}' \
-        '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"browser_navigate","arguments":{"url":"data:text/html,<title>Kit probe</title><button>Count</button>"}}}'
-      sleep 30; } | (cd "$TMP/mcp" && timeout 90 "$cmd" "${args[@]}" 2>"$TMP/mcp/err.txt") \
-      | jq -c 'select(.id == 2) | {error: (.result.isError // false), text: (.result.content[0].text // .error.message // "")}' | head -n 1
+    local out i; local -a cmd
+    out=$TMP/mcp/$(basename "$1").json; : > "$out"
+    mapfile -t cmd < <(jq -r '.mcpServers.playwright | .command, .args[]' "$1/.mcp.json")
+    ask() { # ask <id> <method> <params>: the request, and then a minute at most for its answer
+      jq -nc --argjson id "$1" --arg m "$2" --argjson p "$3" '{jsonrpc: "2.0", id: $id, method: $m, params: $p}'
+      for i in $(seq 120); do jq -se --argjson id "$1" 'any(.[]; .id == $id)' "$out" >/dev/null 2>&1 && return; sleep 0.5; done
+    }
+    { ask 1 initialize '{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"kit-test","version":"0"}}'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+      ask 2 tools/list '{}'
+      ask 3 tools/call "$(jq -nc --arg u "$2" '{name: "browser_navigate", arguments: {url: $u}}')"
+      ask 4 tools/call '{"name":"browser_snapshot","arguments":{}}'
+    } | (cd "$TMP/mcp" && timeout 250 "${cmd[@]}" 2> "$TMP/mcp/err.txt") > "$out"
   }
+  # mcp_said <project> <id>: the text of that answer, or its error
+  mcp_said() { jq -r --argjson id "$2" 'select(.id == $id) | .result.content[0].text // .error.message // ""' "$TMP/mcp/$(basename "$1").json"; }
   for t in $("$KIT/init.sh" --list-types | cut -d' ' -f1); do
     d=$TMP/jf-$t; [ -f "$d/.mcp.json" ] || continue
     pin=$(jq -r '.mcpServers.playwright.args[0]' "$d/.mcp.json")
-    ans=$(mcp_page "$d")
-    if grep -q 'is not installed' <<< "$ans"; then
+    # A js project's own page, from the command its designer is given; for another type a probe page.
+    address='data:text/html,<title>Kit probe</title><h1>Kit probe</h1><button>Count</button>' heading='Kit probe'
+    if [ -f "$d/tests/serve.js" ]; then serve "$d"; address=$ADDR heading=$(sed -n 's#.*<h1>\(.*\)</h1>.*#\1#p' "$d/index.html"); fi
+    mcp_page "$d" "$address"
+    if grep -q 'is not installed' <<< "$(mcp_said "$d" 3)"; then
       echo "mcp ($t): fetching the server's browser, once (about 170 MB)..."
       (cd "$TMP/mcp" && npx -y "$pin" install-browser chrome-for-testing >/dev/null 2>&1)
-      ans=$(mcp_page "$d")
+      mcp_page "$d" "$address"
     fi
-    check "$t: the server answered ($(head -c 200 "$TMP/mcp/err.txt" | tr '\n' ' '))" test -n "$ans"
-    check "$t: not with an error ($(jq -r '.text' <<< "$ans" 2>/dev/null | head -c 200 | tr '\n' ' '))" jq -e '.error == false' <<< "$ans"
-    check "$t: with the page it was asked for" grep -qF 'Page Title: Kit probe' <<< "$(jq -r .text <<< "$ans")"
+    said=$(mcp_said "$d" 4)
+    [ "$t" != js ] || scenario "The browser opens a project's own page"
+    check "$t: the server opened $address ($(mcp_said "$d" 3 | head -c 200 | tr '\n' ' ')$(head -c 200 "$TMP/mcp/err.txt" | tr '\n' ' '))" \
+      jq -se 'any(.[]; .id == 3 and .error == null and .result.isError != true)' "$TMP/mcp/jf-$t.json"
+    check "$t: it is at the address it was given" grep -qF "Page URL: $address" <<< "$said"
+    check "$t: it reads the heading, $heading" grep -qF "heading \"$heading\" [level=1]" <<< "$said"
+    check "$t: and the button" grep -qF 'button "Count"' <<< "$said"
+    [ ! -f "$d/tests/serve.js" ] || { kill "$SERVER"; wait "$SERVER" 2>/dev/null; }
+    # The settings allow all of the server's tools but one, by its name: a new version of the
+    # server that renames it, or brings another like it, must not have it run unasked.
+    check "$t: the tool that says it can run any code is the one that asks" test \
+      "$(jq -r 'select(.id == 2) | .result.tools[] | select(.name + " " + .description | test("unsafe|arbitrary|RCE")) | "mcp__playwright__" + .name' "$TMP/mcp/jf-$t.json")" \
+      = "$(jq -r '.permissions.ask[] | select(startswith("mcp__playwright__"))' "$d/.claude/settings.json")"
+    scenario "The kit proves the server opens a page"
   done
 fi
 
@@ -3490,7 +3525,7 @@ for t in js java; do
 
   scenario "A lookup asks the owner nothing ($t)"
   check "the settings allow Context7's tools" jq -e '.permissions.allow | index("mcp__context7__*")' "$S"
-  check "and no other server's" jq -e '[.permissions.allow[] | select(startswith("mcp__"))] | length == 1' "$S"
+  check "and no other server's but the browser's" jq -e '[.permissions.allow[] | select(startswith("mcp__"))] - ["mcp__playwright__*"] | length == 1' "$S"
   check "nothing asks about them or denies them" jq -e '[.permissions.ask[], .permissions.deny[] | select(test("context7"; "i"))] | length == 0' "$S"
   W=$(PTYPE=$t newproj look-sw-$t <<< "$plan1")
   (cd "$W" && ./swarm.sh docs/plans/feature.json >/dev/null 2>&1 && ./review-swarm.sh docs/plans/feature.json >/dev/null 2>&1)
@@ -3562,6 +3597,131 @@ check "the live session is handed Context7's tools by name, as a swarm worker is
 check "it asks for a lookup only where the machine reaches the service" grep -qE '^  if curl -sS -m 10 -o /dev/null https://context7\.com ' "$KIT/test-kit.sh"
 check "and says so when it is skipped, and why" grep -qE '^ +C7_SKIP="this machine cannot reach context7\.com ' "$KIT/test-kit.sh"
 check "the script's head says what the live check shows" grep -qE '^#  .*that one can look a library up with Context7' "$KIT/test-kit.sh"
+
+# ---------- The designer's browser, for both types (tests/stories/designer-browser.feature) ----------
+# On the two fresh projects of the Context7 section above, look-js and look-java.
+# unreachable <project>: the agents whose file sends them to one of the servers in .mcp.json
+# while their tools: line leaves it out, as "agent: server". A file sends its agent there when
+# it speaks of the server or its tools ("the Playwright MCP server", "Context7's tools") or names
+# one of the tools; the library of the same name ("Playwright's assertions") does not count. An
+# agent with no tools: line has every server the session has.
+unreachable() {
+  local f s tools body
+  for f in "$1"/.claude/agents/*.md; do
+    tools=$(field "$f" tools); [ -n "$tools" ] || continue
+    body=$(awk 'on; NR > 1 && $0 == "---" { on = 1 }' "$f" | tr '\n' ' ' | tr -s ' ')
+    for s in $(jq -r '.mcpServers | keys[]' "$1/.mcp.json"); do
+      grep -qiE "\b$s\`?('s)? (MCP )?(server|tools)\b|\bmcp__${s}__" <<< "$body" || continue
+      grep -qF ", mcp__${s}__*," <<< ", $tools," || echo "$(basename "$f" .md): $s"
+    done
+  done
+}
+
+for t in js java; do
+  D=$TMP/look-$t S=$D/.claude/settings.json A=$D/.claude/agents sec=$(section2 "$TMP/look-$t")
+  insec() { grep -qF -- "$1" <<< "$sec"; }
+
+  scenario "The designer has the browser ($t)"
+  check "the project starts Playwright's server" jq -e '.mcpServers.playwright' "$D/.mcp.json"
+  tools=", $(field "$A/designer.md" tools),"
+  check "designer has that server's tools" grep -qF ', mcp__playwright__*,' <<< "$tools"
+  check "and TaskStop, to stop what it started to serve the page" grep -qF ', TaskStop,' <<< "$tools"
+  for f in "$A"/*.md; do
+    a=$(basename "$f" .md); [ "$a" != designer ] || continue
+    # without a tools: line the agent would have every server
+    check "$a does without it" bash -c '[ -n "$1" ] && ! grep -qi playwright <<< "$1"' _ "$(field "$f" tools)"
+  done
+  check "the orchestra says who has it" says "$D/.claude/orchestra.md" '**The browser is the designer'"'"'s.** Where the project has Playwright'"'"'s MCP server, the `designer` has its tools on its `tools:` line'
+  check "and who does without" says "$D/.claude/orchestra.md" 'The main session has both already; the other agents, and a headless swarm worker, do without.'
+  check "CLAUDE.md says who has it" insec 'The main session and the `designer` have its tools'
+  rule="Open only the project's own page with it: nothing enforces that but you."
+  check "its file: only the project's own page, a rule nothing enforces" says "$A/designer.md" "$rule"
+  check "CLAUDE.md too, for the main session" insec "$rule"
+  check "its file: the session has one browser" says "$A/designer.md" 'The session has one browser for everyone, so check that the address in its answer is yours.'
+
+  scenario "Using the browser asks the owner nothing ($t)"
+  check "the settings allow its tools" jq -e '.permissions.allow | index("mcp__playwright__*")' "$S"
+  check "the one that can run any code on the machine still asks, and no other" jq -e '[.permissions.ask[], .permissions.deny[] | select(startswith("mcp__"))] == ["mcp__playwright__browser_run_code_unsafe"]' "$S"
+  check "nothing else is newly allowed: of all servers' tools, only these two's" jq -e '[.permissions.allow[] | select(startswith("mcp__"))] | sort == ["mcp__context7__*", "mcp__playwright__*"]' "$S"
+  serve='Bash(node:*)'; [ $t = java ] && serve='Bash(./gradlew:*)'
+  check "and serving the page needed no rule of its own beside $serve" jq -e --arg r "$serve" '.permissions.allow | index($r) and (map(select(test("serve|gradlew run"))) == [])' "$S"
+  check "CLAUDE.md says what still asks, and why" insec 'using them asks the owner nothing, except `browser_run_code_unsafe`, which can run any code on this machine.'
+done
+
+scenario "A js project serves its own page"
+# Two servers at once, as two sessions may: one in the main checkout, one in a designer's
+# worktree whose page differs.
+SJ=$TMP/serve-js SW=$TMP/serve-js-looks
+init --type js "$SJ" "Serve Shop" >/dev/null 2>&1
+git -C "$SJ" add -A && git -C "$SJ" commit -qm start && git -C "$SJ" worktree add -q "$SW" -b looks
+sed -i 's#<h1>Serve Shop</h1>#<h1>The worktree</h1>#' "$SW/index.html"
+page() { curl -s -m 10 --noproxy 127.0.0.1 --path-as-is "$@"; }
+serve "$SJ"; main=$ADDR main_pid=$SERVER
+serve "$SW"; tree=$ADDR tree_pid=$SERVER
+check "it prints an address ($tree)" test -n "$tree"
+check "the page there is the worktree's own" grep -qF '<h1>The worktree</h1>' <<< "$(page "$tree")"
+check "while the main checkout serves its own" grep -qF '<h1>Serve Shop</h1>' <<< "$(page "$main")"
+for row in $(grep -oE '(src|href)="[^":]+"' "$SW/index.html" | cut -d'"' -f2); do
+  want=text/javascript; [ "${row##*.}" = css ] && want=text/css
+  check "with its $row, as $want" bash -c '[ "$1" = "$2" ] && [[ $3 == "$4"* ]]' _ "$(page "$tree$row" | md5sum)" "$(md5sum < "$SW/$row")" "$(page -o /dev/null -w '%{content_type}' "$tree$row")" "$want"
+done
+sed -i 's#<h1>The worktree</h1>#<h1>Saved again</h1>#' "$SW/index.html"
+check "a reload shows the last save" grep -qF '<h1>Saved again</h1>' <<< "$(page "$tree")"
+check "which the browser is told not to keep" grep -qi '^cache-control: no-store' <<< "$(page -D - -o /dev/null "$tree")"
+port=${tree##*:}; port=${port%/}
+# Linux lists the listening sockets there, addresses and ports in hex: 0100007F is 127.0.0.1.
+check "only this machine can open it" test "$(awk -v p=":$(printf '%04X' "$port")" '$4 == "0A" && substr($2, length($2) - 4) == p { print $2 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null)" = "0100007F:$(printf '%04X' "$port")"
+check "nor can a site that gives this machine a name of its own" test "$(page -w '%{http_code}' -H 'Host: elsewhere.example' "$tree")" = 403
+echo outside > "$TMP/serve-secret.txt"; mkdir "$SW-not"; echo outside > "$SW-not/x.txt"
+ln -s "$TMP/serve-secret.txt" "$SW/link.txt"; ln -s "$TMP" "$SW/linked"
+for p in ../serve-secret.txt %2e%2e/serve-secret.txt ..%2fserve-secret.txt %252e%252e%252fserve-secret.txt \
+    js/../../serve-secret.txt ..%5cserve-secret.txt "$TMP/serve-secret.txt" "/$TMP/serve-secret.txt" \
+    "../$(basename "$SW")-not/x.txt" link.txt linked/serve-secret.txt .git .claude/settings.json tests/../.mcp.json %zz index.html%00; do
+  # the whole answer is the code: not a word of any file comes with it
+  check "nothing outside the folder, and nothing hidden, can be read: ${p//$TMP/<tmp>}" test "$(page -w '%{http_code}' "$tree$p")" = 404
+done
+serve "$SJ" "$port"
+check "a port in use is said so" grep -qF "Port $port is in use" "$TMP/serve-serve-js.log"
+kill "$main_pid" "$tree_pid"; wait "$main_pid" "$tree_pid" 2>/dev/null
+check "stopped, it is gone" bash -c '! curl -s -m 5 --noproxy 127.0.0.1 "$1"' _ "$tree"
+serve "$SJ" "$port"; kill "$SERVER"; wait "$SERVER" 2>/dev/null
+check "a port can be chosen" test "$ADDR" = "http://127.0.0.1:$port/"
+check "what is no port is refused" bash -c 'cd "$1" && ! timeout 10 node tests/serve.js 80x 2>&1 && timeout 10 node tests/serve.js 80x 2>&1 | grep -q "^usage: node tests/serve.js"' _ "$SJ"
+A=$SJ/.claude/agents
+check "the designer's file gives the command, and says why" says "$A/designer.md" 'It refuses a page opened as a file, so serve yours first, in the background: `node tests/serve.js` takes a free port and prints the address'
+check "and how to end it" says "$A/designer.md" 'Stop it when you are done (TaskStop).'
+check "CLAUDE.md gives it too, and why" grep -qF 'It refuses a page opened as a file: `node tests/serve.js` serves this checkout'"'"'s page on a free port, to this machine only, and prints the address.' <<< "$(section2 "$SJ")"
+check "so does the tests' guide" says "$SJ/tests/README.md" '`node tests/serve.js` serves this checkout'"'"'s page on a free port and prints the address'
+check "a Java project's app serves its page already" says "$TMP/look-java/.claude/agents/designer.md" '`./gradlew run --args=0` takes a free port and prints the address'
+
+scenario "No agent is told to use a server it cannot reach"
+for t in $("$KIT/init.sh" --list-types | cut -d' ' -f1); do
+  D=$TMP/look-$t; [ -d "$D" ] || init --type "$t" "$D" "Look" >/dev/null 2>&1
+  check "$t: $(unreachable "$D" | tr '\n' ';')" test -z "$(unreachable "$D")"
+done
+slip() { # slip <what> <what unreachable should say> <change to make in the agents' folder>
+  rm -rf "${TMP:?}/slip"; cp -r "$TMP/look-js" "$TMP/slip"
+  (cd "$TMP/slip/.claude/agents" && eval "$3")
+  check "$1" test "$(unreachable "$TMP/slip")" = "$2"
+}
+slip "the designer as it was, told of the browser and not given it, is found" "designer: playwright" 'sed -i "s/ mcp__playwright__\*,//" designer.md'
+slip "so is an implementer without Context7" "implementer: context7" 'sed -i "s/ mcp__context7__\*,//" implementer.md'
+slip "and a reviewer sent to the browser, though the words wrap" "reviewer: playwright" 'printf "\nLook at the page with the Playwright MCP\n  server.\n" >> reviewer.md'
+slip "or sent to one of its tools" "test-runner: playwright" 'printf "\nOpen it with mcp__playwright__browser_navigate.\n" >> test-runner.md'
+slip "the library of that name is no server" "" 'printf "\nPrefer the assertions of Playwright.\n" >> reviewer.md'
+slip "an agent with no tools: line has every server" "" 'sed -i "/^tools:/d" designer.md'
+
+scenario "The browser opens a project's own page"
+# The server itself opens it with --full, above ("The kit proves the server opens a page").
+check "the script's head says so" grep -qE "^# .*a js project's own page, served by its own command" "$KIT/test-kit.sh"
+for f in "$KIT/README.md" "$KIT/docs/design.md"; do
+  n=$(basename "$f")
+  check "$n: its own section" grep -qx "## The designer's browser" "$f"
+  check "$n: who has the browser" says "$f" 'The main session and the `designer` have the browser'
+  check "$n: what still asks" says "$f" '`browser_run_code_unsafe`, which can run any code on the machine, still asks'
+  check "$n: how a js project's page is served" says "$f" '`node tests/serve.js` serves the page of the checkout it is in'
+done
+check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'browser_run_code_unsafe'
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

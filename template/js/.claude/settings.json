@@ -27,10 +27,12 @@
       "Bash(git fetch:*)",
       "Bash(soffice --headless:*)",
       "Bash(npx @playwright/mcp@0.0.87 install-browser chrome-for-testing)",
-      "mcp__context7__*"
+      "mcp__context7__*",
+      "mcp__playwright__*"
     ],
     "ask": [
       "Bash(./plan-issues.sh:*)",
+      "mcp__playwright__browser_run_code_unsafe",
       "Bash(git push:*)",
       "Bash(git reset --hard:*)",
       "Bash(git branch -D:*)",

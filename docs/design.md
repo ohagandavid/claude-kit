@@ -156,7 +156,7 @@ The Java type shares `template/common/` with js: the six common agents, the cond
 
 One thing to know about that command: Playwright tidies its browser folder when it installs, and removes builds whose owner it can no longer find. On this machine it removed four older builds (a Chromium, its headless shell, a Firefox and a WebKit) left by installations that no longer exist. Playwright for Java fetches its Chromium again by itself at the next host run; a host `run-tests.sh` that used those builds needs `npx playwright install` again, or `./docker-test.sh`, which has its own.
 
-`./test-kit.sh --full` now proves both: it starts two Java worktrees' Docker runs together from an empty Gradle cache and expects both to pass with no lock timeout, and for each type it starts the MCP server exactly as `.mcp.json` says, speaks the protocol to it, and expects the page it asked for back (fetching the browser first if the server says it is missing). The plain run starts no server and downloads nothing.
+`./test-kit.sh --full` now proves both: it starts two Java worktrees' Docker runs together from an empty Gradle cache and expects both to pass with no lock timeout, and for each type it starts the MCP server exactly as `.mcp.json` says, speaks the protocol to it, and expects the page it asked for back (fetching the browser first if the server says it is missing). For js that page is now the project's own ("The designer's browser", below). The plain run starts no server and downloads nothing.
 
 ## Six more automations
 
@@ -364,6 +364,30 @@ Claude Code's documentation, read through Context7 itself, says the same: `claud
 **Switching it off, and being without it.** Moving `context7` from `enabledMcpjsonServers` to `disabledMcpjsonServers` in `.claude/settings.json` stops it in every session, and the agents then work on with the tools they have. A session without Context7 reads the library as it is installed in the project (`node_modules/`, or the jar in Gradle's cache) or says that it is guessing, and never says an API was looked up when it was not.
 
 **One version for both types.** `./test-kit.sh` fails when the two `.mcp.json` pin different versions, `--full` starts the server as each type would and expects its two tools, and `/claude-code-upgrade-check` compares both pins with the newest published and changes neither. `./test-kit.sh --live` has a real `implementer` ask Context7 about a library, on a machine that can reach the service; elsewhere it says that it skipped this, and why.
+
+## The designer's browser
+
+Both types start Playwright's MCP server from `.mcp.json`: a hidden Chromium whose tools open a page, read it and click through it. `CLAUDE.md` and the designer's file told Claude to look at the live page with it, and the kit's tests proved that the server starts and opens a page. Nobody had checked that the designer could reach it, and it could not.
+
+Table: What stood in the way
+| Tried | What happened | Now |
+| --- | --- | --- |
+| The `designer` reaches for the browser | It had none of the browser's tools. An agent with a `tools:` line gets what is on the line and nothing else, MCP servers included | The designer has `mcp__playwright__*` on its line |
+| A session opens the page | Every one of the tools asked the owner first, and a headless session was refused | The settings allow the server's tools, all but one |
+| The browser opens a js project's `index.html` | Refused: `Access to "file:" protocol is blocked` | `node tests/serve.js` serves the page |
+| The designer has seen enough | An agent started in the background, as agents are by default, leaves behind what it started to serve the page, and this one had nothing to stop it with | `TaskStop` is on its line too |
+
+**Who has it.** The main session and the `designer` have the browser. The other agents do without, and so does a swarm worker, which `swarm-lib.sh` hands no tool of it. `CLAUDE.md` and the designer's file say to open only the project's own page. That is a rule for the agent, and nothing enforces it.
+
+**What still asks.** The settings allow `mcp__playwright__*`, every tool of the server, and name one of them in the ask list: `browser_run_code_unsafe`, which can run any code on the machine, still asks. Claude Code weighs what asks before what is allowed, so the one name wins over the wildcard, and a headless session, with nobody to ask, is refused it. `./test-kit.sh --full` reads the server's own list of tools and fails when the one that says it can run any code is not the one that asks, so that a new version cannot slip another past.
+
+**How a js project's page is served.** `node tests/serve.js` serves the page of the checkout it is in, so a designer in its worktree sees its own change and not the main checkout's page. It takes a free port, so several can run at once, and prints the address. It listens to this machine alone, answers to no name but `127.0.0.1` and `localhost` (another site could give this machine a name of its own and read the answers), and gives out the folder's own files: nothing outside it, whether the address climbs out or a link leads out, and nothing hidden, such as `.git` and `.claude`. It has the browser keep nothing, so a reload shows the last save, and it needs no package. The tests don't use it. A Java project's app serves its page itself, and `./gradlew run --args=0` has it take a free port and print the address.
+
+**One browser for each session.** The server, and so the browser and its open page, belongs to the session and not to an agent. Two designers at work at once would read each other's page, so the designer's file has it check the address in each answer. What the browser saves goes to `.playwright-mcp/` in the folder the session was started in, a folder that brings its own `.gitignore`.
+
+**Tried for real.** In the real Claude Code (2.1.358, with a script in place of the model) a `designer` started by its name served its worktree's page, opened it, read the heading and the button, pressed the button twice ("Counted 2 times."), took a picture and stopped its server, after which nothing answered at the address. Of all these calls only the one to `browser_run_code_unsafe` was refused.
+
+**No agent is told to use what it cannot reach.** The same fault had now been found twice, with Context7 and with the browser. `./test-kit.sh` therefore reads what every agent's file says, and fails when it speaks of a server in `.mcp.json`, or names one of its tools, and the agent's `tools:` line leaves that server out.
 
 ## Where this came from
 

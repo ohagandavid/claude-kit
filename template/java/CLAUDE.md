@@ -130,8 +130,13 @@ Each agent's model and effort are in the orchestra's table (section 8), which
   `TestUser.name()`, which reads `-DtestUser` (`./gradlew test -DtestUser="Kim Lee"`;
   the default is Ada Okafor).
 - **Looking at the live page.** Playwright's MCP server (`.mcp.json`, headless Chromium)
-  opens a page and reads it between test runs. It needs its own browser build, fetched
-  once per machine (about 170 MB): `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing`.
+  opens a page, reads it and clicks through it between test runs. `./gradlew run --args=0`
+  serves this checkout's page on a free port and prints the address. The main session and the
+  `designer` have its tools, and using them asks the owner nothing, except
+  `browser_run_code_unsafe`, which can run any code on this machine. Open only the project's
+  own page with it: nothing enforces that but you. It needs its own browser build, fetched
+  once per machine (about 170 MB):
+  `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing`.
   If the server says the browser is not installed, run that; the settings allow it.
 - **Look an API up before you guess at it.** The Context7 server (`.mcp.json`) has the
   documentation of Playwright for Java and Cucumber-JVM: resolve the library, then ask about

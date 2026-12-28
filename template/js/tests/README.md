@@ -44,6 +44,16 @@ The first browser's pictures, report and contact sheet are in `tests/out/`, the 
 `tests/out/chromium/` (its diffs in `tests/out/chromium/diffs/`), and each browser has its
 own baselines. `--accept` accepts the named screens in every browser the last run used.
 
+## Opening the live page
+
+`node tests/serve.js` serves this checkout's page on a free port and prints the address
+(`node tests/serve.js 8080` picks the port); it runs until it is stopped, and a reload shows
+the last save. Playwright's MCP server, the browser Claude looks at the page with (CLAUDE.md,
+section 2), needs it, because it refuses a page opened as a file. Only this machine can open
+the address, and it gives out nothing but this folder's own files: none outside it, and no
+hidden ones (`.git`, `.claude`). The tests do without it: their browsers are handed the
+page's files straight from the folder.
+
 ## Every line of the app is tested
 
 A full run ends with a coverage stage (`tests/coverage.js`), and **fails unless the tests ran

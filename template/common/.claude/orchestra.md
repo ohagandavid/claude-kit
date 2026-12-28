@@ -138,6 +138,11 @@ the unit tests with the code), then `test-runner` and `reviewer`.
   An agent with a `tools:` line gets nothing that is not on it, so an MCP server it needs is
   named there: `mcp__context7__*` is the project's own server, `mcp__Context7__*` the owner's
   connector, in a cloud session. The other agents write against no library and go without.
+- **The browser is the designer's.** Where the project has Playwright's MCP server, the
+  `designer` has its tools on its `tools:` line (`mcp__playwright__*`), to open the project's
+  own page, read it and click through it (CLAUDE.md, section 2), and `TaskStop`, to stop what
+  it started to serve that page. The main session has both already; the other agents, and a
+  headless swarm worker, do without.
 - **Subagent worktrees start from here.** The settings (`worktree.baseRef: "head"`) start a
   `unit-tester`'s, `implementer`'s or `designer`'s worktree from the session's last commit, so it has the story
   and the plan whether or not they were pushed. Commit the plan before you start one.

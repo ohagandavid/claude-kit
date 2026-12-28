@@ -20,7 +20,9 @@ new type is, how it is tested, and what its placeholder app does. After the owne
    pins them, and where they are installed.
 3. **`.claude/agents/designer.md`**: the type's designer (`isolation: worktree`, claims its
    task first, like the implementer), with Context7's tools on its `tools:` line as in js's
-   and java's. The other agents come from `template/common/` unchanged; don't copy them.
+   and java's, and with Playwright's and `TaskStop` too if the type has that server: its file
+   then says how the designer serves its worktree's page, and to open no other. The other
+   agents come from `template/common/` unchanged; don't copy them.
 4. **`.claude/settings.json`**: start from java's. Allow the type's test and build commands,
    `.claude/own-task.sh`, `.claude/hooks/status.sh`, the swarm scripts and local git; keep
    the same ask and deny lists (push: ask only if a push deploys, otherwise deny); keep
@@ -28,7 +30,9 @@ new type is, how it is tested, and what its placeholder app does. After the owne
    on Stop and SubagentStop, `status.sh` on SessionStart), `"worktree": {"baseRef": "head"}`
    (without it a subagent's worktree starts from the remote's main and lacks the plan), and
    `enabledMcpjsonServers` naming each server in its `.mcp.json`, with `mcp__context7__*` in
-   the allow list, so a lookup asks nothing. Keep Docker's skills too: the
+   the allow list, so a lookup asks nothing, and `mcp__playwright__*` beside it if the type has
+   the browser, with `mcp__playwright__browser_run_code_unsafe` in the ask list: that tool can
+   run any code on the machine. Keep Docker's skills too: the
    marketplace `docker` under `extraKnownMarketplaces`, `docker-skills@docker` under
    `enabledPlugins`, and the Docker commands in the ask list.
    A type-only hook goes in `template/<type>/.claude/hooks/`, like js's `js-syntax.sh` and
@@ -49,7 +53,8 @@ new type is, how it is tested, and what its placeholder app does. After the owne
    `tests/out/fails.txt` if it can, which `status.sh` and `test-runner` read.
 7. **`.mcp.json`**: Context7 (`@upstash/context7-mcp`), at the version the other types pin
    (`test-kit.sh` fails when they differ), and a browser or other MCP server if it helps:
-   pinned version, headless.
+   pinned version, headless, and a command that serves the type's page to it, since it
+   refuses a page opened as a file.
 8. **`test-kit.sh`**: a scenario that makes a project of the type and checks its files,
    placeholders, settings (the hooks included) and env; extend "env and checklist are all
    that differ in .claude/" if the type adds its own `.claude/` file. `--full` picks the new
