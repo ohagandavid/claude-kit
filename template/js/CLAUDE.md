@@ -127,8 +127,13 @@ the orchestra's table (section 7), which `.claude/check-agents.sh` holds to the 
   without `CHROMIUM_PATH`). Say in your reply that you did. A Chrome that isn't
   Playwright's own keeps its baselines in `chromium-host/`, apart from Docker's.
 - **Looking at the live page.** Playwright's MCP server (`.mcp.json`, headless Chromium)
-  opens a page and reads it between test runs. It needs its own browser build, fetched
-  once per machine (about 170 MB): `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing`.
+  opens a page, reads it and clicks through it between test runs. It refuses a page opened
+  as a file: `node tests/serve.js` serves this checkout's page on a free port, to this
+  machine only, and prints the address. The main session and the `designer` have its tools,
+  and using them asks the owner nothing, except `browser_run_code_unsafe`, which can run any
+  code on this machine. Open only the project's own page with it: nothing enforces that but
+  you. It needs its own browser build, fetched once per machine (about 170 MB):
+  `npx @playwright/mcp@0.0.87 install-browser chrome-for-testing`.
   If the server says the browser is not installed, run that; the settings allow it.
 - **Look an API up before you guess at it.** The Context7 server (`.mcp.json`) has the
   documentation of the libraries in `package.json`, such as Cucumber, Playwright and jsdom:

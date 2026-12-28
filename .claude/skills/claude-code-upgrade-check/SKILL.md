@@ -26,7 +26,9 @@ version `./test-kit.sh --live` last passed on, and the date.
 4. **The Playwright MCP pin.** Compare the version pinned in `template/js/.mcp.json` with
    `npm view @playwright/mcp version`. Report a newer one in a line; never change the pin
    here. A new pin is a story of its own, proved by `./test-kit.sh --full`, because each
-   version wants its own browser build.
+   version wants its own browser build, and because the settings allow every tool of the
+   server but the one that runs any code on the machine: `--full` fails when a version calls
+   that tool something else, or has another like it.
 5. **The Context7 pin.** Both types start Context7, at one version. Compare the pin in
    `template/js/.mcp.json` and in `template/java/.mcp.json` with
    `npm view @upstash/context7-mcp version`. Report a newer one in a line, and say so if the
