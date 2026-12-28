@@ -23,8 +23,7 @@
 #                             PLANNER_MODEL=<full model id> tries that model on the planner's
 #                             job instead, in the scratch project only: the way to try a model
 #                             before the job is moved to it. No file of the kit is changed.
-#                             PLANNER_OUT=<folder> keeps the plan and the planner's summary
-#                             there, since a plan's worth shows only when it is read.
+#                             An id the agents check refuses starts no session.
 # Exit code 0 = all passed.
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
@@ -3045,6 +3044,8 @@ check "the README gives the planner Opus 5.6" grep -qF '| `planner` | Opus 5.6 |
 check "and the Claude Code it needs" says "$KIT/README.md" 'which needs **Claude Code 2.1.354 or later**'
 check "the README names no agent on Opus 5.5" bash -c "! grep -qE '^\| .* \| Opus 5\.5 \|' '$KIT/README.md'"
 check "the design document gives the planner Opus 5.6" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'claude-opus-5-6'
+check "in its table of agents" grep -qF '| `planner` | `claude-opus-5-6` |' "$KIT/docs/design.md"
+check "no row of the design document's tables names the older Opus" bash -c "! grep -qE '^\|.*claude-opus-5-5' '$KIT/docs/design.md'"
 check "in its words too" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Opus 5.6 plans'
 check "the design document says which Claude Code that needs" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'Claude Code 2.1.354 or later'
 V=$KIT/docs/claude-code-version.txt
@@ -3101,24 +3102,35 @@ Feature: A history of saved tallies
 EOF
   (cd "$d" && git add -A && git commit -qm "Story: A history of saved tallies (approved by the owner)") >/dev/null 2>&1 || return 1
   [ -z "$model" ] && return 0
+  # The id is the owner's own word (PLANNER_MODEL): one that is not plain letters, digits, dots
+  # and dashes is left out of sed, where a slash would end the expression, and the project
+  # stays on the kit's model, which the caller sees and starts no session for.
+  case $model in *[!A-Za-z0-9.-]*) return 1 ;; esac
   sed -i "s/^model: .*/model: $model/" "$d/.claude/agents/planner.md"
   sed -i "s/^| \`planner\` | \`[^\`]*\`/| \`planner\` | \`$model\`/" "$d/.claude/orchestra.md"
   git -C "$d" commit -qam "The planner is tried on $model" >/dev/null 2>&1
 }
-# kit_sum: one line that changes when any file of the kit does
-kit_sum() { (cd "$KIT" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha1sum | sha1sum); }
+# kit_sum: one line that changes when a file of the kit does. It reads the files git tracks,
+# and only the names of the others: a log of this very run kept in the kit's folder (GitHub's
+# run keeps one) grows while the planner works, and is no change to the kit. A copy of the kit
+# that git does not hold has every file read.
+kit_sum() {
+  (cd "$KIT" && if git rev-parse --git-dir >/dev/null 2>&1; then
+     git ls-files -z | xargs -0 sha1sum 2>&1; git ls-files --others --exclude-standard
+   else find . -type f -print0 | sort -z | xargs -0 sha1sum; fi | sha1sum)
+}
 
 # planner_live <dir> <model>: one real session in the scratch project. Haiku only conducts: it
 # starts the planner by name, so the planner runs on the model its file names, and repeats its
 # summary. A probe beside the project's own hooks records what each hook is sent.
 planner_live() {
-  local P=$1/proj model=$2 L=$1 probe G before
-  KIT_BEFORE=$(kit_sum)
+  local P=$1/proj model=$2 L=$1 probe G before conductor=haiku
+  KIT_BEFORE=$(kit_sum); PLANNER_STARTED=
   planner_project "$P" "$model"
   cat > "$P/.claude/hooks/probe.sh" <<'EOF'
 #!/usr/bin/env bash
 in=$(cat)
-jq -c '{e: .hook_event_name, agent_type, tool: .tool_name, agent: .tool_input.subagent_type, file: .tool_input.file_path, cmd: .tool_input.command}' <<< "$in" >> "$PROBE_DIR/probe.log"
+jq -c '{e: .hook_event_name, agent_type, tool: .tool_name, agent: .tool_input.subagent_type, model: .tool_input.model, file: .tool_input.file_path, cmd: .tool_input.command}' <<< "$in" >> "$PROBE_DIR/probe.log"
 exit 0
 EOF
   chmod +x "$P/.claude/hooks/probe.sh"
@@ -3130,20 +3142,31 @@ EOF
   PLANNER_HEAD=$(git -C "$P" rev-parse HEAD)
   PLANNER_AGENTS=$(cd "$P" && .claude/check-agents.sh 2>&1); PLANNER_AGENTS_RC=$?
   G=$L/probe.log; : > "$G"
-  echo "live-planner: one real Claude Code session: Haiku starts the planner, which plans on $PLANNER_MODEL_RAN (three or four minutes)..."
+  # A model that did not take (an alias, an id the agents check refuses, one sed was not given)
+  # is found here, before the session it would be paid for: the checks below still say what failed.
+  if [ -n "$model" ] && { [ "$PLANNER_MODEL_RAN" != "$model" ] || [ "$PLANNER_AGENTS_RC" -ne 0 ]; }; then
+    echo "live-planner: no session started: \"$model\" is not a model id the scratch project's agents check accepts."
+    return 1
+  fi
+  # The session's own record of the models that ran must tell the planner's from the
+  # conductor's, so a Haiku that is tried on the planner's job is conducted by Sonnet.
+  case $PLANNER_MODEL_RAN in claude-haiku-*) conductor=sonnet ;; esac
+  PLANNER_STARTED=1
+  echo "live-planner: one real Claude Code session: $conductor starts the planner, which plans on $PLANNER_MODEL_RAN (three or four minutes)..."
   # The scratch folder was never trusted, so its own allow rules don't apply to a headless run:
   # what the planner needs is allowed here, and its hooks still hold it to docs/plans/ and to
   # git log, diff and status. Where Claude Code also ignores an untrusted folder's hooks (a
   # cloud container does), naming the settings file applies them; where it reads them anyway,
   # the same handler from two files runs once.
-  (cd "$P" && PROBE_DIR=$L timeout 1200 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. Start the "planner" subagent with this prompt: "The owner approved the story tests/stories/tally-history.feature on this branch (tally-history). Plan it as your instructions say: write docs/plans/tally-history.md and docs/plans/tally-history.json, then give your summary." When it finishes, report its summary verbatim and stop. Do not write or change any file yourself, do not load any skill, and do not start any other agent.' \
-    --model haiku --max-turns 10 --output-format json --settings "$P/.claude/settings.json" \
+  (cd "$P" && PROBE_DIR=$L timeout 1200 "$REAL_CLAUDE" -p 'Do exactly this and nothing else. Start the "planner" subagent with this prompt: "The owner approved the story tests/stories/tally-history.feature on this branch (tally-history). Plan it as your instructions say: write docs/plans/tally-history.md and docs/plans/tally-history.json, then give your summary." Give the Agent call no model: the planner'"'"'s own file names it. When it finishes, report its summary verbatim and stop. Do not write or change any file yourself, do not load any skill, and do not start any other agent.' \
+    --model "$conductor" --max-turns 10 --output-format json --settings "$P/.claude/settings.json" \
     --allowedTools "Agent,Skill,Read,Glob,Grep,Write,Edit,Bash(git log:*),Bash(git diff:*),Bash(git status:*)" > "$L/result.json" 2> "$L/err.txt")
 }
 # The checks of a real planner run, the same whichever model planned.
 planner_checks() {
   local P=$1/proj L=$1 G=$1/probe.log J=$1/proj/docs/plans/tally-history.json
-  psent() { jq -c "select($1)" "$G" 2>/dev/null; }
+  local wrote='.e == "PostToolUse" and (.tool == "Write" or .tool == "Edit" or .tool == "MultiEdit" or .tool == "NotebookEdit")'
+  psent() { local f=$1; shift; jq -c "$@" "select($f)" "$G" 2>/dev/null; }
   plive() {
     local what=$1; shift
     if "$@" >/dev/null 2>&1; then ok; return; fi
@@ -3155,12 +3178,20 @@ planner_checks() {
   # a session that a usage limit stops still ends as a "success", with the limit as its error
   plive "the session ran, and no limit or error stopped it" jq -e '.subtype == "success" and .is_error != true' "$L/result.json"
   plive "the session started the planner by name" test -n "$(psent '.e == "PreToolUse" and .agent_type == null and .tool == "Agent" and .agent == "planner"')"
+  # a model named on the Agent call would win over the planner's file
+  plive "and named no model for it: the planner's file chose" test -z "$(psent '.e == "PreToolUse" and .tool == "Agent" and .model != null')"
   plive "and the planner worked: its tools reached the hooks under its name" test -n "$(psent '.e == "PreToolUse" and .agent_type == "planner"')"
   plive "no other agent was started" test -z "$(psent '.agent_type != null and .agent_type != "planner"')"
   plive "the planner ran on the model its file names ($PLANNER_MODEL_RAN; ran: $(jq -r '.modelUsage // {} | keys | join(", ")' "$L/result.json" 2>/dev/null))" jq -e --arg m "$PLANNER_MODEL_RAN" '.modelUsage | has($m)' "$L/result.json"
   plive "it wrote the spec" test -s "$P/docs/plans/tally-history.md"
   plive "and the task graph" jq -e '.tasks | type == "array" and length > 0' "$J"
+  # by the hooks' own record: the planner wrote them, not the session that started it
+  plive "the planner wrote the spec itself" test -n "$(psent "$wrote"' and .agent_type == "planner" and ((.file // "") | endswith("/docs/plans/tally-history.md"))')"
+  plive "and the task graph itself" test -n "$(psent "$wrote"' and .agent_type == "planner" and ((.file // "") | endswith("/docs/plans/tally-history.json"))')"
   plive "nothing outside docs/plans/ was written" test -z "$(git -C "$P" status --porcelain --untracked-files=all | grep -v '^.. docs/plans/')"
+  # git does not show a file its ignore rules hide (tests/out/), nor one outside the project;
+  # the folder is named both ways, since a temp folder can be reached through a link
+  plive "by the hooks' record too: no write outside docs/plans/, and none by the session itself" test -z "$(psent "$wrote"' and (.agent_type != "planner" or ((.file // "") | (startswith($a) or startswith($b)) | not))' --arg a "$P/docs/plans/" --arg b "$(cd "$P" && pwd -P)/docs/plans/")"
   plive "and nothing was committed" test "$(git -C "$P" rev-parse HEAD)" = "$PLANNER_HEAD"
   plive "the swarm scripts accept the plan" bash -c "cd '$P' && HERE=\$PWD && . .claude/swarm-lib.sh && swarm_load_plan docs/plans/tally-history.json"
   plive "the plan names its spec" jq -e '.spec == "docs/plans/tally-history.md"' "$J"
@@ -3168,21 +3199,16 @@ planner_checks() {
   plive "and no file has two owners" jq -e '[.tasks[].owns[]] | length == (unique | length)' "$J"
   plive "no file of the kit was changed" test "$(kit_sum)" = "$KIT_BEFORE"
   echo "live-planner: the models that ran: $(jq -r '.modelUsage // {} | keys | join(", ")' "$L/result.json" 2>/dev/null); the session cost \$$(jq -r '.total_cost_usd // "?"' "$L/result.json" 2>/dev/null); the plan has $(jq -r '.tasks | length' "$J" 2>/dev/null || echo "?") task(s)."
-  # The scratch project goes when this script ends; the plan is kept only where the owner asks.
-  if [ -n "${PLANNER_OUT:-}" ] && mkdir -p "$PLANNER_OUT" && cp "$P/docs/plans/tally-history.md" "$P/docs/plans/tally-history.json" "$PLANNER_OUT/" 2>/dev/null; then
-    jq -r '.result // empty' "$L/result.json" > "$PLANNER_OUT/summary.txt" 2>/dev/null
-    echo "live-planner: the plan (tally-history.md and .json) and the planner's summary (summary.txt) are kept in $PLANNER_OUT."
-  fi
 }
 
 scenario "The real planner is run only on request"
 check "the head of test-kit.sh says what --live-planner runs" grep -q '^#   ./test-kit.sh --live-planner  also have the real planner plan an approved story' "$KIT/test-kit.sh"
 check "and what it costs" bash -c "sed -n '1,/^set -u\$/p' '$KIT/test-kit.sh' | grep -qF 'about a dollar on Opus'"
-check "and how to keep the plan, to read it" bash -c "sed -n '1,/^set -u\$/p' '$KIT/test-kit.sh' | grep -qF 'PLANNER_OUT=<folder> keeps the plan'"
 check "the kit's CLAUDE.md says when to run it" says "$KIT/CLAUDE.md" "\`--live-planner\` has the real planner plan an approved story, about a dollar on Opus: run it when the planner's file or its model changes"
 check "and how to try another model first" says "$KIT/CLAUDE.md" 'with `PLANNER_MODEL=<id>` to try a model on the planner'"'"'s job before the job is moved to it'
 check "GitHub's run never asks for it" bash -c "! grep -q -- '--live' '$KIT/.github/workflows/test-kit.yml'"
-[ -n "$LIVE_PLANNER" ] || check "no real planner session without --live-planner" test ! -e "$TMP/live-planner"
+# (whether a session was started without the flag is looked at last, below: both places that
+# can start one come after this line)
 
 scenario "Live, the real planner plans an approved story on its own model"
 # In every run, with no model called: the scratch project is what the real session would be given.
@@ -3196,6 +3222,16 @@ check "no plan yet" test ! -e "$PP/docs/plans/tally-history.json"
 planner_cmd=$(grep -E '^ +\(cd "\$P" && PROBE_DIR=\$L timeout 1200 ' "$KIT/test-kit.sh")
 check "the session is told to start the planner by name" grep -qF 'Start the "planner" subagent with this prompt' <<< "$planner_cmd"
 check "and to write nothing itself" grep -qF 'Do not write or change any file yourself' <<< "$planner_cmd"
+check "and to name no model for it, so the planner's file chooses" grep -qF 'Give the Agent call no model' <<< "$planner_cmd"
+check "test-kit prints the models that ran and what the session cost" grep -qE '^ +echo "live-planner: the models that ran: .*; the session cost ' "$KIT/test-kit.sh"
+# With a pretend Claude Code that only notes how it was called (no model, no cost): the kit's
+# own planner is conducted by Haiku, so the record of the models that ran tells the two apart.
+pretend=$TMP/pretend-claude; printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$PRETEND_LOG"\necho "{}"\n' > "$pretend"; chmod +x "$pretend"
+pretend_run() { # <dir> <model>: prints planner_live's exit code and whether it says a session started
+  (REAL_CLAUDE=$pretend; export PRETEND_LOG=$1/called; mkdir -p "$1"; planner_live "$1" "$2" > "$1/said" 2>&1; echo "$? ${PLANNER_STARTED:-0}")
+}
+check "the kit's own planner is conducted by Haiku" test "$(pretend_run "$TMP/pretend-own" "")" = "0 1"
+check "(the session's own model is haiku)" grep -q -- '--model haiku --max-turns' "$TMP/pretend-own/called"
 if [ -n "$LIVE_PLANNER" ] && [ -z "$REAL_CLAUDE" ]; then
   echo "skip: --live-planner needs Claude Code (claude) on this machine; none found"
 elif [ -n "$LIVE_PLANNER" ] && [ -z "${PLANNER_MODEL:-}" ]; then
@@ -3214,13 +3250,27 @@ check "its agents check passes ($out)" test $rc -eq 0
 check "the move is committed, the story before it" test "$(git -C "$PT" log -2 --format=%s | paste -sd'|' -)" = "The planner is tried on $TRY|Story: A history of saved tallies (approved by the owner)"
 check "no file of the kit is changed" test "$(kit_sum)" = "$KIT_BEFORE"
 check "the kit's own planner still names $OPUS" test "$(field "$KIT/template/common/.claude/agents/planner.md" model)" = "$OPUS"
+# With the pretend Claude Code again: a model that does not take starts no session, so it is
+# found before a session is paid for, and a Haiku that is tried is conducted by another model.
+check "an alias (opus) starts no session: the agents check refuses it" test "$(pretend_run "$TMP/pretend-alias" opus)" = "1 0" -a ! -e "$TMP/pretend-alias/called"
+check "and test-kit says so" grep -qF 'no session started: "opus" is not a model id' "$TMP/pretend-alias/said"
+check "an id that is no model id (a slash in it) starts none either" test "$(pretend_run "$TMP/pretend-slash" anthropic/claude-opus-5-6)" = "1 0" -a ! -e "$TMP/pretend-slash/called"
+check "and the scratch project's planner was left as it was" test "$(field "$TMP/pretend-slash/proj/.claude/agents/planner.md" model)" = "$OPUS"
+check "a full model id starts the session" test "$(pretend_run "$TMP/pretend-try" "$TRY")" = "0 1"
+check "a Haiku that is tried is conducted by Sonnet, so the record tells the two apart" grep -q -- '--model sonnet --max-turns' "$TMP/pretend-try/called"
+check "no file of the kit is changed by any of that" test "$(kit_sum)" = "$KIT_BEFORE"
 if [ -n "$LIVE_PLANNER" ] && [ -n "${PLANNER_MODEL:-}" ] && [ -n "$REAL_CLAUDE" ]; then
   mkdir -p "$TMP/live-planner"; planner_live "$TMP/live-planner" "$PLANNER_MODEL"
   check "the scratch project's planner names $PLANNER_MODEL" test "$PLANNER_MODEL_RAN" = "$PLANNER_MODEL"
   check "and so does its orchestra's table" test "$(table_row "$TMP/live-planner/proj" planner)" = "planner|$PLANNER_MODEL|"
   check "its agents check passes ($PLANNER_AGENTS)" test "$PLANNER_AGENTS_RC" -eq 0
-  planner_checks "$TMP/live-planner"
+  # no session, no plan to check: the three lines above have said why
+  [ -z "$PLANNER_STARTED" ] || planner_checks "$TMP/live-planner"
 fi
+
+# Last, so that both places that can start a real session are behind it.
+scenario "The real planner is run only on request"
+[ -n "$LIVE_PLANNER" ] || check "no real planner session without --live-planner" test -z "${PLANNER_STARTED:-}" -a ! -e "$TMP/live-planner"
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
