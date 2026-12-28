@@ -3069,7 +3069,7 @@ check "the design document says so" doc_says "$KIT/docs/Claude-Starter-Kit-desig
 # ---------- A worker the limit stopped after it committed (tests/stories/limit-hint.feature) ----------
 # $FAKE/work-<id> = limit-after-commit: the stand-in worker commits, and then answers as Claude
 # Code does when the usage limit is reached (limit-after-commit-<model>: only on that model).
-REVIEW_IT="It had committed before the limit stopped it: review what is on swarm/board with ./review-swarm.sh docs/plans/feature.json board."
+REVIEW_IT="It had committed before the limit stopped it, so its work may be unfinished: ./review-swarm.sh docs/plans/feature.json board reviews what is on swarm/board, and a rejection goes back to a worker."
 RUN_AGAIN="Run ./swarm.sh docs/plans/feature.json board again once the limit resets: its branch swarm/board and worktree wait for it."
 
 scenario "A worker that committed before the limit stopped it is sent to review"
@@ -3106,7 +3106,7 @@ echo limit-after-commit-claude-sonnet-5-5 > "$FAKE/work-board"; limit haiku
 out=$(cd "$D" && ./swarm.sh --best-of 2 docs/plans/feature.json board 2>&1)
 check "one racer committed and was stopped on every model on the way down ($out)" bash -c "test \"\$(git -C '$D' rev-list --count feature..swarm/board-claude-sonnet-5-5)\" -eq 1 && grep -qE '^limited +board-claude-sonnet-5-5 ' <<< \"\$1\"" _ "$out"
 check "the other finished" grep -qE '^done +board-claude-opus-5-5 ' <<< "$out"
-check "it says that racer is reviewed with the others" grep -qxF "         This racer had committed before the limit stopped it: review-swarm.sh reviews it with the others." <<< "$out"
+check "it says that racer is reviewed with the others" grep -qxF "         This racer had committed before the limit stopped it, so its work may be unfinished: review-swarm.sh reviews it with the others." <<< "$out"
 check "not that it never ran" bash -c "! grep -qF 'never ran' <<< \"\$1\"" _ "$out"
 unlimit; rm -f "$FAKE/work-board"
 D=$(PTYPE=js newproj lhracenever <<< "$plan_fb"); limit sonnet haiku

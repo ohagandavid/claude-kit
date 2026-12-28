@@ -13,7 +13,7 @@ Feature: A worker the limit stopped after it committed is sent to review
   Scenario: A worker that committed before the limit stopped it is sent to review
     Given the worker for "board" commits some work, and then a usage limit stops it on every model on the way down
     When swarm.sh ends
-    Then it says the worker had committed before the limit stopped it, and to review the branch with "./review-swarm.sh docs/plans/score.json board"
+    Then it says the worker had committed before the limit stopped it, that its work may be unfinished, and to review the branch with "./review-swarm.sh docs/plans/score.json board"
     And it does not say to run swarm.sh again
     And the comment on the task's issue says the same
     And running swarm.sh again agrees: the branch is there, review it

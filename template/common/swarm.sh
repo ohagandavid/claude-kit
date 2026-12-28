@@ -144,9 +144,9 @@ for i in "${!names[@]}"; do
   # start that worker again (the branch is there to review), so its advice must not say so.
   ahead=$(git rev-list --count "$BASE..swarm/$name" 2>/dev/null || echo 0)
   if [ "$status" = limited ] && [ "$ahead" -gt 0 ] && [ "$name" = "${taskof[$i]}" ]; then
-    again="It had committed before the limit stopped it: review what is on swarm/$name with ./review-swarm.sh $PLAN $name."
+    again="It had committed before the limit stopped it, so its work may be unfinished: ./review-swarm.sh $PLAN $name reviews what is on swarm/$name, and a rejection goes back to a worker."
   elif [ "$status" = limited ] && [ "$ahead" -gt 0 ]; then
-    again="This racer had committed before the limit stopped it: review-swarm.sh reviews it with the others."
+    again="This racer had committed before the limit stopped it, so its work may be unfinished: review-swarm.sh reviews it with the others."
   elif [ "$status" = limited ] && [ "$name" = "${taskof[$i]}" ]; then
     again="Run ./swarm.sh $PLAN $name again once the limit resets: its branch swarm/$name and worktree wait for it."
   elif [ "$status" = limited ]; then
