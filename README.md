@@ -26,7 +26,7 @@ unit tests and design doc all pass, so the pipeline is proven before the first r
 replace it story first.
 
 `./test-kit.sh` tests the kit itself, with a stand-in for Claude Code, so nothing costs (a
-few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once, has each type's Playwright MCP server open a page (a js project's own, served by its own command) and starts its Context7 server, `--live` also runs two real Claude Code sessions on Haiku, 40 to 50 cents, to check where a subagent's worktree starts, what the hooks are sent, that an implementer can look a library up, and that a request is met with the `/story-first-request` skill, `--live-planner` has the real planner plan an approved story in a scratch project, about a dollar on Opus, on the planner's own model or, with `PLANNER_MODEL=<id>`, on a model being tried for the job).
+few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once, has each type's Playwright MCP server open a page (a js project's own, served by its own command) and starts its Context7 server, `--live` also runs two real Claude Code sessions on Haiku, 40 to 50 cents, to check where a subagent's worktree starts, what the hooks are sent, that an implementer can look a library up, that Claude Code warns a run in a folder nobody has trusted, and that a request is met with the `/story-first-request` skill, `--live-planner` has the real planner plan an approved story in a scratch project, about a dollar on Opus, on the planner's own model or, with `PLANNER_MODEL=<id>`, on a model being tried for the job).
 GitHub runs `./test-kit.sh` on every push and every pull request
 (`.github/workflows/test-kit.yml`: Ubuntu, Java 21, the Gradle runs included, read-only and
 with no secrets): a failing test fails the check, and the run's summary lists each `FAIL`
@@ -210,6 +210,13 @@ Every new project's `.mcp.json` starts Playwright's MCP server: a hidden Chromiu
 - **What asks you.** The settings allow the browser's tools, so a look at the page asks nothing, and a headless session can take one too. One tool, `browser_run_code_unsafe`, which can run any code on the machine, still asks.
 - **What it opens.** The browser refuses a page opened as a file, so in a js project `node tests/serve.js` serves the page of the checkout it is in, on a free port, and prints the address. Only your machine can open it, and nothing outside the project's folder can be read through it. A Java project's app serves its page itself (`./gradlew run --args=0` takes a free port).
 - **One browser for each session.** Two designers at work at once share it, so each checks that the page it is reading is its own.
+
+## A headless run in a folder nobody has trusted
+
+Claude Code uses a project's allow list only in a folder whose own trust dialog someone accepted. A trusted parent folder doesn't count, and a headless run (`claude -p`) never shows the dialog. So in a new project, a swarm worktree or a scratch folder, a headless run ignores the allow list and prints "this workspace has not been trusted", and what the list allows is refused.
+
+- **What the kit does.** Every headless run a project's scripts start names its tools with `--allowedTools` (`swarm.sh`, `review-swarm.sh`), and none passes the project's settings with `--settings`, which would apply whatever the file holds round Claude Code's trust guard. `./test-kit.sh` fails on a script that does either. The orchestra's rules tell a session that starts `claude -p` itself to name the tools the run needs too, and say what the warning means.
+- **Trusting a folder is your decision.** Accept the dialog in an interactive session there or, on a machine without one, set that folder's `hasTrustDialogAccepted` to `true` in `~/.claude.json`. The kit never does it: no script of the kit or of a project writes that file.
 
 ## The code has a plan
 
