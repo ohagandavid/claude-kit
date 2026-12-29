@@ -31,6 +31,8 @@ replace it story first.
 
 `./test-kit.sh` tests the kit itself, with a stand-in for Claude Code, so nothing costs (a
 few real Gradle runs included; `--no-gradle` skips them, `--full` also makes a project of each type and runs its full Docker test run, runs two Java worktrees' Docker tests at once, has each type's Playwright MCP server open a page (a js project's own, served by its own command) and finds Context7's server asking for a sign-in, `--live` also runs two real Claude Code sessions on Haiku, 40 to 50 cents, to check where a subagent's worktree starts, what the hooks are sent, that an implementer can look a library up (on a machine that is signed in to Context7), that Claude Code warns a run in a folder nobody has trusted, and that a request is met with the `/story-first-request` skill, `--live-planner` has the real planner plan an approved story in a scratch project, about a dollar on Opus, on the planner's own model or, with `PLANNER_MODEL=<id>`, on a model being tried for the job).
+It works in a scratch folder that it makes itself and, when it ends, removes that folder and no
+other, whatever the machine's `TMP` names.
 GitHub runs `./test-kit.sh` on every push and every pull request
 (`.github/workflows/test-kit.yml`: Ubuntu, Java 21, the Gradle runs included, read-only and
 with no secrets): a failing test fails the check, and the run's summary lists each `FAIL`

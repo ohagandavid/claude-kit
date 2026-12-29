@@ -32,8 +32,14 @@
 # Exit code 0 = all passed.
 set -u
 KIT=$(cd "$(dirname "$0")" && pwd)
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/kit-test.XXXXXX")
-trap 'rm -rf "$TMP"' EXIT
+# The scratch folder and its clean-up (tests/stories/scratch-cleanup.feature). TMP is also a name
+# the environment may set (a cloud container sets it to /tmp), so the clean-up never asks TMP what
+# to remove: it removes the folder this run made, known by the name mktemp gave it, and no other.
+# A piece of this script run without these lines removes nothing: on 2026-12-29 one removed all
+# of /tmp. A run that cannot make its folder stops here, since with TMP empty "$TMP/x" is "/x".
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/kit-test.XXXXXX") || { echo "test-kit.sh: no scratch folder could be made under ${TMPDIR:-/tmp}" >&2; exit 1; }
+KIT_TEST_MADE=$TMP
+trap 'case "${KIT_TEST_MADE:-}" in */kit-test.??????) rm -rf "$KIT_TEST_MADE" ;; esac' EXIT
 export GIT_AUTHOR_NAME=kit-test GIT_AUTHOR_EMAIL=kit@test.local GIT_COMMITTER_NAME=kit-test GIT_COMMITTER_EMAIL=kit@test.local
 PASS=0 FAIL=0 SCENARIO=
 scenario() { SCENARIO=$1; }
@@ -4112,6 +4118,56 @@ for f in "$KIT/README.md" "$KIT/docs/design.md"; do
   check "$n: a tool that reads no file by itself" says "$f" 'A tool that reads no file by itself, Aider among them, is told only when its person points it at `AGENTS.md`.'
 done
 check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'until they say they are the owner it works for someone else'
+
+# ---------- The kit's tests remove only the scratch folder they made (tests/stories/scratch-cleanup.feature) ----------
+# This script's own lines are tried as they stand, cut out by what they are: the first lines,
+# from "set -u" to the clean-up, the clean-up alone, and the line that notes which folder was made.
+FIRST_LINES=$(sed -n '/^set -u$/,/^trap /p' "$KIT/test-kit.sh")
+CLEAN_UP=$(grep '^trap ' "$KIT/test-kit.sh")
+NOTED=$(grep '^KIT_TEST_MADE=' "$KIT/test-kit.sh")
+# piece <file> <line>...: those lines as a script of their own, as someone copies them out
+piece() { local f=$1; shift; { echo 'set -u'; printf '%s\n' "$@"; } > "$f"; }
+# alone <folder> <script>: runs it as a cloud container would, where the environment's TMP and
+# TMPDIR name a folder that the script did not make
+alone() { env -u KIT_TEST_MADE TMP="$1" TMPDIR="$1" bash "$2" >/dev/null 2>&1; }
+
+scenario "A piece of the script run by itself removes nothing it did not make"
+V=$TMP/not-made-here; mkdir -p "$V" "$V-old"; echo keep > "$V/file"
+check "the script has one clean-up, and one line that notes which folder was made" test "$(grep -c . <<< "$CLEAN_UP")" -eq 1 -a "$(grep -c . <<< "$NOTED")" -eq 1
+# The way of trying is itself tried: the clean-up as it was until 2026-12-29 does remove the folder.
+piece "$TMP/piece-old.sh" "trap 'rm -rf \"\$TMP\"' EXIT"; alone "$V-old" "$TMP/piece-old.sh"
+check "tried this way, the clean-up as it was removes the folder TMP names" test ! -e "$V-old"
+piece "$TMP/piece-1.sh" "$CLEAN_UP"; alone "$V" "$TMP/piece-1.sh"
+check "the folder and its file are still there" test -f "$V/file"
+piece "$TMP/piece-2.sh" "$NOTED" "$CLEAN_UP"; alone "$V" "$TMP/piece-2.sh"
+check "and still there when the piece keeps the line that notes which folder was made" test -f "$V/file"
+
+scenario "A whole run still removes its own scratch folder"
+W=$TMP/whole; mkdir -p "$W/beside"
+{ printf '%s\n' "$FIRST_LINES"; echo 'echo "$TMP" > "$TMPDIR/made"; [ -d "$TMP" ] && : > "$TMPDIR/was-there"'; } > "$TMP/first-lines.sh"
+TMPDIR=$W bash "$TMP/first-lines.sh" >/dev/null 2>&1
+made=$(cat "$W/made" 2>/dev/null)
+check "the first lines make a scratch folder of their own" bash -c '[ -f "$1/was-there" ] && case "$2" in "$1"/kit-test.??????) ;; *) false ;; esac' _ "$W" "$made"
+check "that folder is gone" test -n "$made" -a ! -e "$made"
+check "a folder beside it that the run did not make is still there" test -d "$W/beside"
+
+scenario "A run that cannot make its scratch folder stops"
+# After the first lines, one line does what the scenarios do: it writes under "$TMP". Had the
+# run gone on with TMP empty, that would be a folder in /.
+probe=kit-test-probe-$$
+{ printf '%s\n' "$FIRST_LINES"; echo "echo went-on; mkdir \"\$TMP/$probe\""; } > "$TMP/no-folder.sh"
+out=$(TMPDIR=$TMP/no-such-place bash "$TMP/no-folder.sh" 2>&1); code=$?
+check "it says that no scratch folder could be made, and where it tried" grep -qF "test-kit.sh: no scratch folder could be made under $TMP/no-such-place" <<< "$out"
+check "it stops with an exit code that is not 0" test "$code" -ne 0
+check "before its first scenario" bash -c '! grep -q went-on <<< "$1"' _ "$out"
+check "it has written nothing outside that place" test ! -e "/$probe" -a ! -e "$TMP/no-such-place"
+rmdir "/$probe" 2>/dev/null # there only where the check above failed
+
+scenario "The design document says what the clean-up removes"
+check "docs/design.md: the clean-up removes only the folder the run itself made" says "$KIT/docs/design.md" 'the clean-up removes only the folder the run itself made, which it knows by the name `mktemp` gave it, and never whatever `TMP` names'
+check "and why" says "$KIT/docs/design.md" '`TMP` is also a name a machine'"'"'s environment may set (a cloud container sets it to `/tmp`)'
+check "where it describes testing the kit" bash -c 'sed -n "/^## Testing the kit\$/,/^## /p" "$1" | grep -qF "The scratch folder."' _ "$KIT/docs/design.md"
+check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-design" 'the clean-up removes only the folder the run itself made'
 
 echo "Kit tests: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]
