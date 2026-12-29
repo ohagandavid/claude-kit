@@ -12,8 +12,8 @@ Feature: The kit's tests remove only the scratch folder they made
     changes, and a comment beside it says why.
   - No other script changes. docs/make-kit-doc.sh keeps its folder under a name no
     environment sets and stops if it cannot make it. Under template/, a js project's
-    run-tests.sh removes only its own two kinds of subfolder in the place TEST_OUT names,
-    never that place.
+    run-tests.sh removes only its own subfolders, and each screen's own two files, in the
+    place TEST_OUT names, never that place.
   - Nothing is added to CLAUDE.md or AGENTS.md: the guard is in the script, where a copied
     piece carries it along.
 
