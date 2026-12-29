@@ -9,7 +9,11 @@ the file's name speaks of Claude.
 **Who is who.** The owner is the person whose GitHub account this repository belongs to
 (github.com/ohagandavid/claude-kit). The person you work for is whoever asked you for the
 change, and may not be the owner: someone who cloned or forked the kit owns their copy, not
-the kit. Ask them if you cannot tell.
+the kit. Yours is a session of the owner's own only where that person has told you they are
+the owner, or your session acts on GitHub as the owner's account. Where neither is so, ask
+once, before the story; until they say they are the owner, you work for someone else. A
+change that person keeps in their own copy and does not send to the kit is theirs to decide;
+these rules are for a change meant for the kit.
 
 ## The steps of a change, in order
 
@@ -67,7 +71,9 @@ This is the finish for an LLM that works for someone other than the owner.
 - **No one command is named here**: use what your session has, GitHub's own tool or its API.
 - **Then look at GitHub's run** of the kit's tests on the pull request, tell the person you
   work for how it went, and mend a failure of your own with a new commit on the same branch,
-  never by changing what a check asks.
+  never by changing what a check asks. That commit goes up when that person says so, as the
+  first did. Where GitHub holds the run for the owner to approve, as it does for a first pull
+  request from someone new, say so and do not wait for it.
 
 ## What no LLM does
 

@@ -4,7 +4,9 @@ This repo is the kit itself, not a project made from it. `init.sh` copies only `
 into a new project, so these rules and `.claude/` here never reach one.
 
 The steps of a change, for any LLM whoever it works for, are in `AGENTS.md`, which the next
-line brings in. The rules below are their detail, for a session of the owner's own.
+line brings in. The rules below are their detail and hold for every LLM as well. Three of them
+are for a session of the owner's own only: the look at GitHub's run after the owner pushes,
+the merge to `main`, and a pull request from someone else.
 
 @AGENTS.md
 
