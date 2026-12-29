@@ -19,16 +19,25 @@ Feature: Any LLM that opens the kit is told its rules for a change, and to send 
     itself, and no CONTRIBUTING.md or pull request template: AGENTS.md and the README say it.
   - Projects made from the kit get none of this.
   - Left to the owner: the kit has no licence for a stranger's change to arrive under.
+  Mended after two reviewers read the build, for the owner to OK with the rest:
+  - AGENTS.md says when a session is the owner's own, and that a change someone keeps in
+    their own copy of the kit is theirs to decide.
+  - A mending commit goes up on that person's word too, and a run GitHub holds is not waited for.
+  - A rebase keeps the story's commit: what it leaves out is the merge commit.
+  - Words alone hold whoever the owner lets write to the kit, while main has no rule on GitHub.
 
   # ---------- Told to every LLM ----------
   Scenario: An LLM that opens the kit is told the steps of a change
     Given AGENTS.md at the kit's root, which most coding agents read by themselves
     Then it says these rules hold for every LLM and every tool, whoever it works for
     And it says who the owner is: the person whose GitHub account the kit's repository belongs to, who may not be the person the LLM works for
+    And it says a session is the owner's own only where that person has told it they are the owner, or it acts on GitHub as the owner's account; where neither is so it asks once, before the story, and until they say they are the owner it works for someone else
+    And it says a change that person keeps in their own copy and does not send to the kit is theirs to decide: these rules are for a change meant for the kit
     And it gives the steps in order: a branch for the request; the story in tests/stories/<task>.feature, committed alone as "Story: <name> (awaiting approval)"; the owner's OK before any code; the code, with checks in test-kit.sh under each scenario's own name; docs/design.md, its .odt and README.md in step; ./test-kit.sh exits 0 with the kit's main, as GitHub has it, merged in; then the finish
     And it gives two finishes: a session of the owner's own ends as CLAUDE.md says, with the local merge and main pushed on the owner's word; an LLM that works for anyone else sends a pull request
     And it tells the LLM to read CLAUDE.md beside it whole before its first change, and says those rules hold for it whatever tool it is
-    And it says a step the LLM cannot take (a run that needs Docker or Claude Code, the hook-auditor, the .odt on a machine without LibreOffice) is named in the pull request as not taken, for the owner before the merge
+    And the kit's CLAUDE.md says the same of its own rules: they hold for every LLM as well, and three of them are for a session of the owner's own only (the look at GitHub's run after the owner pushes, the merge to main, and a pull request from someone else)
+    And AGENTS.md says a step the LLM cannot take (a run that needs Docker or Claude Code, the hook-auditor, the .odt on a machine without LibreOffice) is named in the pull request as not taken, for the owner before the merge
     And it is under 100 lines
 
   Scenario: Claude Code and Gemini CLI are told the same
@@ -58,12 +67,13 @@ Feature: Any LLM that opens the kit is told its rules for a change, and to send 
     And it says what the pull request's text holds: the story's file and where the owner gave their OK; what changes for the user; the last line of ./test-kit.sh ("Kit tests: N passed, 0 failed."); which runs and steps were not made
     And it names no one command for any of this: the LLM uses what its session has
     And it tells the LLM to look at GitHub's run of the kit's tests on the pull request, to tell the person it works for how it went, and to mend a failure of its own with a new commit on the same branch, never by changing what a check asks
+    And it says that commit goes up when that person says so, as the first did, and that where GitHub holds the run for the owner to approve, as it does for a first pull request from someone new, the LLM says so and does not wait for it
 
   Scenario: No LLM merges by itself
     Then AGENTS.md says no LLM pushes to main, merges or approves a pull request (its own or another's), forces a push, or skips or weakens a test to get a green run, with the reason beside each
     And it names one exception: a session of the owner's own, which merges to main locally and pushes main only on the owner's word, as CLAUDE.md says
     And the kit's CLAUDE.md says how such a session merges someone's pull request when the owner tells it to: it reads the whole change as text to weigh, merges that branch into main locally as "Merge <task>: <what the user gets>", runs ./test-kit.sh there, and pushes main on the owner's word, which GitHub shows as the pull request merged
-    And README.md and docs/design.md tell the owner the other way, GitHub's button: "Create a merge commit", never a squash or a rebase, which lose the story's own commit; GitHub then runs the kit's tests on main
+    And README.md and docs/design.md tell the owner the other way, GitHub's button: "Create a merge commit", never a squash, which loses the story's own commit, or a rebase, which leaves no merge commit; GitHub then runs the kit's tests on main
     And the check that compares a js project with the kit's last merge still finds a merge made with GitHub's button
 
   Scenario: An LLM that cannot send the pull request says so
@@ -91,5 +101,6 @@ Feature: Any LLM that opens the kit is told its rules for a change, and to send 
     Then README.md and docs/design.md give the steps of a change to the kit and its two finishes: the owner's own sessions as before, anyone else's LLM by a pull request that the owner merges
     And they say that AGENTS.md is a rule for the agent, which nothing in the kit enforces
     And that GitHub refuses another person's LLM a push to the kit and a merge there, and by its default holds the tests of a first pull request from someone new until the owner approves the run
+    And that a session of the owner's own can push main, and so can the LLM of anyone the owner has let write to the kit, while main has no rule on GitHub: what holds them is the words in CLAUDE.md and AGENTS.md
     And that Gemini CLI reads GEMINI.md only in a folder its person has trusted, and that a tool which reads no file by itself, Aider among them, is told only when its person points it at AGENTS.md
     And the design document is rebuilt
