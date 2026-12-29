@@ -6,6 +6,10 @@ tests in Docker with screenshots, a generated OpenDocument design doc, a local m
 artifact to try, and nothing pushed without the owner's say-so. Nothing in it is specific to
 Lightlag or to games.
 
+To change the kit itself when you are not its owner, as a person or as the LLM a person uses:
+a story first, which the kit's owner OKs before any code is written, then a pull request,
+which the owner merges. [AGENTS.md](AGENTS.md) has the steps.
+
 ## Use it
 
     git clone https://github.com/ohagandavid/claude-kit
@@ -321,6 +325,38 @@ after init, `__DEST__` is the folder), its own `CLAUDE.md` (with `## ... The orc
 pass. A file in the type wins over a common file at the same path; `__package__` and
 `__pkgpath__` give a Java-style package where a type needs one. Add its scenarios to
 `test-kit.sh`; `--full` picks the new type up by itself.
+
+## Changing the kit: AGENTS.md and the pull request
+
+Any LLM that opens the kit is told how the kit is changed. `AGENTS.md`, the file most coding
+agents read by themselves, gives the steps of a change in order: a branch for the request; the
+story, committed alone; the owner's OK before any code; the code, with its checks in
+`test-kit.sh`; the design document and this README in step; `./test-kit.sh` exits 0. Then one
+of two finishes. A session of the owner's own ends as before, with the local merge and `main`
+pushed on the owner's word. Anyone else's LLM sends a pull request, which the owner merges.
+Where the owner is not in the conversation, that LLM asks for the OK by sending the story
+alone as a draft pull request, and nothing goes to GitHub before the person it works for says
+so.
+
+Claude Code reads only `CLAUDE.md` where there is one, so the kit's `CLAUDE.md` has the line
+`@AGENTS.md`, which makes it read that file too, and `GEMINI.md` is one such line for Gemini
+CLI, which reads only that name. Gemini CLI reads `GEMINI.md` only in a folder its person has
+trusted. A tool that reads no file by itself, Aider among them, is told only when its person
+points it at `AGENTS.md`. No file is added for one tool alone: those tools read `AGENTS.md`,
+and one of them would read a `.github/copilot-instructions.md` in its place.
+
+`AGENTS.md` is a rule for the agent, which nothing in the kit enforces. GitHub refuses another
+person's LLM a push to the kit and a merge there, and by its default holds the tests of a
+first pull request from someone new until the owner approves the run. A session of the owner's
+own can push `main`: what holds it is the rule in `CLAUDE.md`, as before.
+
+A pull request is merged in one of two ways. With GitHub's button: "Create a merge commit",
+never a squash or a rebase, which lose the story's own commit; GitHub then runs the kit's
+tests on `main`. Or the owner tells a session of their own to merge it: it reads the whole
+change as text to weigh, merges the branch into `main` locally as
+`Merge <task>: <what the user gets>`, runs `./test-kit.sh` there and pushes `main` on the
+owner's word, which GitHub shows as the pull request merged. `AGENTS.md` and `GEMINI.md` are
+the kit's own: `init.sh` copies only `template/`, so a new project gets neither.
 
 ## Assumptions to revisit per project
 
