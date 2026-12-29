@@ -19,7 +19,7 @@ Feature: Any LLM that opens the kit is told its rules for a change, and to send 
     itself, and no CONTRIBUTING.md or pull request template: AGENTS.md and the README say it.
   - Projects made from the kit get none of this.
   - Left to the owner: the kit has no licence for a stranger's change to arrive under.
-  Mended after two reviewers read the build, for the owner to OK with the rest:
+  Mended after two reviewers read the build, and OKed by the owner on 2026-12-29:
   - AGENTS.md says when a session is the owner's own, and that a change someone keeps in
     their own copy of the kit is theirs to decide.
   - A mending commit goes up on that person's word too, and a run GitHub holds is not waited for.
