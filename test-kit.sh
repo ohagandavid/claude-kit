@@ -35,11 +35,15 @@ KIT=$(cd "$(dirname "$0")" && pwd)
 # The scratch folder and its clean-up (tests/stories/scratch-cleanup.feature). TMP is also a name
 # the environment may set (a cloud container sets it to /tmp), so the clean-up never asks TMP what
 # to remove: it removes the folder this run made, known by the name mktemp gave it, and no other.
-# A piece of this script run without these lines removes nothing: on 2026-12-29 one removed all
-# of /tmp. A run that cannot make its folder stops here, since with TMP empty "$TMP/x" is "/x".
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/kit-test.XXXXXX") || { echo "test-kit.sh: no scratch folder could be made under ${TMPDIR:-/tmp}" >&2; exit 1; }
+# That name carries this run's process number, so a folder another run made, or one only named
+# like a scratch folder, is never taken for this run's own.
+# A piece of this script that keeps the clean-up but not the line that makes the folder removes
+# nothing when it ends: on 2026-12-29 one removed all of /tmp. Such a piece still works in whatever
+# TMP names, making and removing its scenarios' own names there. A run that cannot make its folder
+# stops here, since with TMP empty "$TMP/x" is "/x".
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/kit-test.$$.XXXXXX") || { echo "test-kit.sh: no scratch folder could be made under ${TMPDIR:-/tmp}" >&2; exit 1; }
 KIT_TEST_MADE=$TMP
-trap 'case "${KIT_TEST_MADE:-}" in */kit-test.??????) rm -rf "$KIT_TEST_MADE" ;; esac' EXIT
+trap 'case "${KIT_TEST_MADE:-}" in */kit-test.$$.??????) rm -rf "$KIT_TEST_MADE" ;; esac' EXIT
 export GIT_AUTHOR_NAME=kit-test GIT_AUTHOR_EMAIL=kit@test.local GIT_COMMITTER_NAME=kit-test GIT_COMMITTER_EMAIL=kit@test.local
 PASS=0 FAIL=0 SCENARIO=
 scenario() { SCENARIO=$1; }
@@ -4122,7 +4126,9 @@ check "the design document is rebuilt" doc_says "$KIT/docs/Claude-Starter-Kit-de
 # ---------- The kit's tests remove only the scratch folder they made (tests/stories/scratch-cleanup.feature) ----------
 # This script's own lines are tried as they stand, cut out by what they are: the first lines,
 # from "set -u" to the clean-up, the clean-up alone, and the line that notes which folder was made.
-FIRST_LINES=$(sed -n '/^set -u$/,/^trap /p' "$KIT/test-kit.sh")
+# The first lines are 20 at most: without the clean-up's line the cut would run on to the last
+# line of this script, and the trials below would run all of it a second time.
+FIRST_LINES=$(sed -n '/^set -u$/,/^trap /p' "$KIT/test-kit.sh" | head -n 20)
 CLEAN_UP=$(grep '^trap ' "$KIT/test-kit.sh")
 NOTED=$(grep '^KIT_TEST_MADE=' "$KIT/test-kit.sh")
 # piece <file> <line>...: those lines as a script of their own, as someone copies them out
@@ -4141,21 +4147,31 @@ piece "$TMP/piece-1.sh" "$CLEAN_UP"; alone "$V" "$TMP/piece-1.sh"
 check "the folder and its file are still there" test -f "$V/file"
 piece "$TMP/piece-2.sh" "$NOTED" "$CLEAN_UP"; alone "$V" "$TMP/piece-2.sh"
 check "and still there when the piece keeps the line that notes which folder was made" test -f "$V/file"
+# A name like a scratch folder's is not enough to be removed: neither the shape it had before it
+# carried a process number, nor the shape another run's has now (this run's own number stands in
+# for the other run's, since the piece is a process of its own). Where the environment hands TMP
+# on, every child of a run finds that run's scratch folder under that name.
+for n in kit-test.abc123 "kit-test.$$.abc123"; do
+  mkdir -p "$TMP/named/$n"; echo keep > "$TMP/named/$n/file"; alone "$TMP/named/$n" "$TMP/piece-2.sh"
+done
+check "and still there when that folder is named as a scratch folder was" test -f "$TMP/named/kit-test.abc123/file"
+check "and still there when it is named as another run's scratch folder is" test -f "$TMP/named/kit-test.$$.abc123/file"
 
 scenario "A whole run still removes its own scratch folder"
 W=$TMP/whole; mkdir -p "$W/beside"
 { printf '%s\n' "$FIRST_LINES"; echo 'echo "$TMP" > "$TMPDIR/made"; [ -d "$TMP" ] && : > "$TMPDIR/was-there"'; } > "$TMP/first-lines.sh"
 TMPDIR=$W bash "$TMP/first-lines.sh" >/dev/null 2>&1
 made=$(cat "$W/made" 2>/dev/null)
-check "the first lines make a scratch folder of their own" bash -c '[ -f "$1/was-there" ] && case "$2" in "$1"/kit-test.??????) ;; *) false ;; esac' _ "$W" "$made"
+check "the first lines make a scratch folder of their own" bash -c '[ -f "$1/was-there" ] && case "$2" in "$1"/kit-test.[0-9]*.??????) ;; *) false ;; esac' _ "$W" "$made"
 check "that folder is gone" test -n "$made" -a ! -e "$made"
 check "a folder beside it that the run did not make is still there" test -d "$W/beside"
 
 scenario "A run that cannot make its scratch folder stops"
 # After the first lines, one line does what the scenarios do: it writes under "$TMP". Had the
-# run gone on with TMP empty, that would be a folder in /.
+# run gone on with TMP empty, that would be a folder in /. The line ends with "exit 0", so that
+# a run that went on is told by its exit code as well, even where / cannot be written.
 probe=kit-test-probe-$$
-{ printf '%s\n' "$FIRST_LINES"; echo "echo went-on; mkdir \"\$TMP/$probe\""; } > "$TMP/no-folder.sh"
+{ printf '%s\n' "$FIRST_LINES"; echo "echo went-on; mkdir \"\$TMP/$probe\"; exit 0"; } > "$TMP/no-folder.sh"
 out=$(TMPDIR=$TMP/no-such-place bash "$TMP/no-folder.sh" 2>&1); code=$?
 check "it says that no scratch folder could be made, and where it tried" grep -qF "test-kit.sh: no scratch folder could be made under $TMP/no-such-place" <<< "$out"
 check "it stops with an exit code that is not 0" test "$code" -ne 0
